@@ -1,0 +1,165 @@
+/* 대비: 모든 글자/배경 조합 4.5:1 이상 (주석의 비율은 WCAG 대비) */
+:root {
+  --bg: #f3f4f6;
+  --card: #ffffff;
+  --text: #1f2937;        /* 흰 배경 대비 14.7:1 */
+  --muted: #4b5563;       /* 흰 배경 대비 7.6:1 */
+  --border: #9ca3af;
+  --primary: #1d4ed8;     /* 흰 글자 대비 6.7:1 */
+  --correct-bg: #e7f6ec;
+  --correct: #14632f;     /* --correct-bg 대비 6.6:1 */
+  --wrong-bg: #fdecec;
+  --wrong: #a11a1a;       /* --wrong-bg 대비 6.9:1 */
+  --disabled-bg: #e5e7eb;
+  --disabled: #4b5563;    /* --disabled-bg 대비 6.1:1 */
+  --mine-bg: #e0e9fd;     /* --text 대비 12.1:1, --muted 대비 6.2:1 */
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: system-ui, -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+  line-height: 1.5;
+}
+
+#app {
+  max-width: 640px;
+  margin: 0 auto;
+  padding: 16px;
+}
+
+.card {
+  background: var(--card);
+  border-radius: 12px;
+  padding: 20px 16px;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.1);
+}
+
+h1 { margin: 0 0 12px; font-size: 1.6rem; }
+
+.rules { padding-left: 1.2em; color: var(--muted); }
+
+.status {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.95rem;
+  color: var(--muted);
+}
+.status .category { font-weight: 700; color: var(--primary); }
+
+.question { font-size: 1.2rem; margin: 16px 0; word-break: keep-all; }
+
+.choices { display: grid; gap: 8px; }
+
+button {
+  font: inherit;
+  cursor: pointer;
+  border-radius: 8px;
+  min-height: 48px;
+}
+button:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
+button:disabled { cursor: default; }
+
+.choice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  text-align: left;
+  background: var(--card);
+  color: var(--text);
+  border: 2px solid var(--border);
+}
+.choice:not(:disabled):hover { border-color: var(--primary); }
+.choice .num {
+  flex: none;
+  width: 1.8em;
+  height: 1.8em;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--disabled-bg);
+  font-weight: 700;
+}
+.choice .text { flex: 1; }
+.choice .mark { flex: none; font-weight: 700; }
+.choice.correct { background: var(--correct-bg); border-color: var(--correct); color: var(--correct); }
+.choice.wrong { background: var(--wrong-bg); border-color: var(--wrong); color: var(--wrong); }
+
+.feedback { min-height: 1.5em; margin: 16px 0; }
+.feedback.correct { color: var(--correct); }
+.feedback.wrong { color: var(--wrong); }
+.feedback .explanation { display: block; margin-top: 4px; color: var(--text); }
+
+.primary {
+  width: 100%;
+  margin-top: 8px;
+  padding: 12px;
+  border: none;
+  background: var(--primary);
+  color: #ffffff;
+  font-weight: 700;
+}
+.primary:disabled { background: var(--disabled-bg); color: var(--disabled); }
+
+.final-score { font-size: 2.4rem; font-weight: 700; margin: 8px 0 16px; }
+.final-score small { font-size: 1rem; color: var(--muted); }
+
+.results { list-style: none; padding: 0; margin: 0 0 16px; }
+.results li {
+  display: flex;
+  justify-content: space-between;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--disabled-bg);
+}
+.results li:last-child { font-weight: 700; border-bottom: none; }
+
+.secondary {
+  width: 100%;
+  margin-top: 8px;
+  padding: 12px;
+  border: 2px solid var(--primary);
+  background: var(--card);
+  color: var(--primary);
+  font-weight: 700;
+}
+
+.save-form { margin: 8px 0; }
+.save-form label { display: block; font-weight: 700; margin-bottom: 4px; }
+.save-row { display: flex; gap: 8px; }
+.save-row input {
+  flex: 1;
+  min-width: 0;
+  min-height: 48px;
+  padding: 0 12px;
+  font: inherit;
+  color: var(--text);
+  border: 2px solid var(--border);
+  border-radius: 8px;
+}
+.save-row input:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
+.save-row .primary { width: auto; margin-top: 0; padding: 0 16px; }
+
+.notice { color: var(--wrong); margin: 8px 0; }
+.notice:empty { display: none; }
+.hint { color: var(--muted); font-size: 0.9rem; }
+
+.ranking { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+.ranking th, .ranking td { padding: 8px 4px; text-align: center; border-bottom: 1px solid var(--disabled-bg); }
+.ranking th { color: var(--muted); font-weight: 700; }
+.ranking .name { text-align: left; word-break: break-all; }
+.ranking tr.mine { background: var(--mine-bg); font-weight: 700; }
+.badge {
+  margin-left: 4px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--primary);
+  color: #ffffff;
+  font-size: 0.75rem;
+  white-space: nowrap;
+}

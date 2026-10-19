@@ -1,0 +1,145 @@
+// Usage: node --test scripts/test-game.mjs
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import * as game from "../js/game.js";
+
+const questions = JSON.parse(readFileSync(new URL("../data/questions.json", import.meta.url), "utf8"));
+
+// 시드 고정 난수 (mulberry32)
+function seeded(seed) {
+  return () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+const original = (id) => questions.find((q) => q.id === id);
+const correctText = (q) => q.choices[q.answerIndex];
+
+test("셔플 후에도 정답 보기의 내용이 원래 정답과 같다", () => {
+  for (let seed = 1; seed <= 50; seed++) {
+    const round = game.buildRound(questions, seeded(seed));
+    for (const q of round) {
+      assert.equal(correctText(q), correctText(original(q.id)), q.id);
+      assert.deepEqual([...q.choices].sort(), [...original(q.id).choices].sort(), q.id);
+    }
+  }
+});
+
+test("셔플 후 정답 위치를 고르면 정답, 다른 위치는 오답", () => {
+  const state = game.createGame(questions, seeded(7));
+  const q = game.currentQuestion(state);
+  assert.equal(game.answer(state, q.answerIndex, 0), true);
+  game.next(state);
+  const q2 = game.currentQuestion(state);
+  assert.equal(game.answer(state, (q2.answerIndex + 1) % 4, 0), false);
+});
+
+test("보기 순서가 실제로 섞인다", () => {
+  const round = game.buildRound(questions, seeded(3));
+  assert.ok(round.some((q) => q.choices.join() !== original(q.id).choices.join()));
+});
+
+test("카테고리 순서대로 10문제씩, 40문제 모두 한 번씩 출제", () => {
+  const round = game.buildRound(questions, seeded(11));
+  assert.equal(round.length, 40);
+  assert.equal(new Set(round.map((q) => q.id)).size, 40);
+  round.forEach((q, i) => assert.equal(q.category, game.CATEGORIES[Math.floor(i / 10)], `#${i}`));
+});
+
+test("한 판 전체: 점수, 카테고리별 정답 수, 소요 시간", () => {
+  const state = game.createGame(questions, seeded(5));
+  game.startTimer(state, 1_000);
+  // 한국사 전부 정답, 과학 홀수 번째만 정답, 지리 전부 오답, 일반상식 첫 문제만 정답
+  const plan = [(i) => true, (i) => i % 2 === 0, () => false, (i) => i === 0];
+  for (let n = 0; n < 40; n++) {
+    const q = game.currentQuestion(state);
+    const right = plan[Math.floor(n / 10)](n % 10);
+    game.answer(state, right ? q.answerIndex : (q.answerIndex + 1) % 4, 1_000 + (n + 1) * 2_000);
+    game.next(state);
+  }
+  assert.equal(game.score(state), (10 + 5 + 0 + 1) * 10);
+  assert.equal(game.maxScore(state), 400);
+  assert.deepEqual(
+    game.categoryResults(state).map((c) => c.correct),
+    [10, 5, 0, 1],
+  );
+  assert.equal(game.elapsedSeconds(state), 80);
+});
+
+test("답은 한 번 확정되면 바꿀 수 없고, 답하기 전에는 다음으로 못 간다", () => {
+  const state = game.createGame(questions, seeded(9));
+  game.next(state);
+  assert.equal(state.index, 0);
+  const q = game.currentQuestion(state);
+  assert.equal(game.answer(state, (q.answerIndex + 1) % 4, 0), false);
+  assert.equal(game.answer(state, q.answerIndex, 0), null);
+  assert.equal(game.score(state), 0);
+});
+
+const entry = (score, durationSec, playedAt, nickname = "a") => ({ nickname, score, durationSec, playedAt, categoryCorrect: {} });
+
+test("순위 정렬: 점수 높은 순 → 시간 짧은 순 → 먼저 기록한 순", () => {
+  const ranked = game.rankEntries([
+    entry(300, 100, "2026-01-01T00:00:03Z", "느림"),
+    entry(400, 200, "2026-01-01T00:00:02Z", "만점"),
+    entry(300, 50, "2026-01-01T00:00:04Z", "빠름"),
+    entry(300, 100, "2026-01-01T00:00:01Z", "먼저"),
+  ]);
+  assert.deepEqual(ranked.map((e) => e.nickname), ["만점", "빠름", "먼저", "느림"]);
+});
+
+test("완전 동점(점수·시간·기록 시각 모두 같음)이면 기존 기록이 앞선다", () => {
+  const old = entry(300, 100, "2026-01-01T00:00:00Z", "기존");
+  const ranked = game.rankEntries([old, entry(300, 100, "2026-01-01T00:00:00Z", "신규")]);
+  assert.deepEqual(ranked.map((e) => e.nickname), ["기존", "신규"]);
+});
+
+test("순위는 최대 10개, 넘치면 순위가 낮은 기록이 빠진다", () => {
+  const many = Array.from({ length: 12 }, (_, i) => entry(i * 10, 60, `2026-01-01T00:00:${String(i).padStart(2, "0")}Z`, `p${i}`));
+  const ranked = game.rankEntries(many);
+  assert.equal(ranked.length, 10);
+  assert.ok(!ranked.some((e) => e.nickname === "p0" || e.nickname === "p1"));
+  assert.equal(ranked[0].nickname, "p11");
+});
+
+test("닉네임: 앞뒤 공백 제거, 비면 익명, 10자까지", () => {
+  assert.equal(game.normalizeNickname("  "), "익명");
+  assert.equal(game.normalizeNickname(""), "익명");
+  assert.equal(game.normalizeNickname(" 홍길동 "), "홍길동");
+  assert.equal(game.normalizeNickname("가나다라마바사아자차카"), "가나다라마바사아자차");
+});
+
+test("40문제를 다 풀지 않으면 기록이 만들어지지 않는다", () => {
+  const state = game.createGame(questions, seeded(13));
+  game.startTimer(state, 0);
+  for (let n = 0; n < 39; n++) {
+    game.answer(state, 0, 1_000);
+    game.next(state);
+  }
+  assert.equal(game.createEntry(state, "중도", new Date()), null);
+  game.answer(state, game.currentQuestion(state).answerIndex, 61_000);
+  const e = game.createEntry(state, "", new Date("2026-10-19T00:00:00Z"));
+  assert.equal(e.nickname, "익명");
+  assert.equal(e.durationSec, 61);
+  assert.equal(e.playedAt, "2026-10-19T00:00:00.000Z");
+  assert.deepEqual(Object.keys(e.categoryCorrect), game.CATEGORIES);
+});
+
+test("storage: 저장하면 정렬·10개 제한이 적용되고, localStorage를 못 쓰면 reject", async () => {
+  const data = new Map();
+  const fake = { getItem: (k) => data.get(k) ?? null, setItem: (k, v) => data.set(k, String(v)) };
+  Object.defineProperty(globalThis, "localStorage", { value: fake, configurable: true });
+  const storage = await import("../js/storage.js");
+  for (let i = 0; i < 12; i++) await storage.saveEntry(entry(i * 10, 60, `2026-01-01T00:00:${String(i).padStart(2, "0")}Z`));
+  const ranking = await storage.getRanking();
+  assert.equal(ranking.length, 10);
+  assert.equal(ranking[0].score, 110);
+
+  Object.defineProperty(globalThis, "localStorage", { get() { throw new Error("SecurityError"); }, configurable: true });
+  await assert.rejects(storage.saveEntry(entry(10, 1, "2026-01-01T00:00:00Z")));
+  await assert.rejects(storage.getRanking());
+});
