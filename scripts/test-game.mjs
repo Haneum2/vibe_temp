@@ -43,11 +43,40 @@ test("보기 순서가 실제로 섞인다", () => {
   assert.ok(round.some((q) => q.choices.join() !== original(q.id).choices.join()));
 });
 
-test("카테고리 순서대로 10문제씩, 40문제 모두 한 번씩 출제", () => {
+test("카테고리 순서대로, 모든 문제가 한 번씩 출제", () => {
   const round = game.buildRound(questions, seeded(11));
-  assert.equal(round.length, 40);
-  assert.equal(new Set(round.map((q) => q.id)).size, 40);
-  round.forEach((q, i) => assert.equal(q.category, game.CATEGORIES[Math.floor(i / 10)], `#${i}`));
+  assert.equal(round.length, questions.length);
+  assert.equal(new Set(round.map((q) => q.id)).size, questions.length);
+  const order = round.map((q) => game.CATEGORIES.indexOf(q.category));
+  assert.deepEqual(order, [...order].sort((a, b) => a - b));
+});
+
+test("카테고리별: 고른 카테고리 문제만 모두 출제", () => {
+  const mode = { type: "category", category: "지리" };
+  const round = game.buildRound(questions, seeded(17), mode);
+  assert.equal(round.length, questions.filter((q) => q.category === "지리").length);
+  assert.ok(round.every((q) => q.category === "지리"));
+  assert.equal(game.modeKey(mode), "category:지리");
+});
+
+test("스피드 퀴즈: 시간이 끝나면 푼 만큼만 기록, 이후 답은 무시", () => {
+  const state = game.createGame(questions, seeded(19), { type: "speed" });
+  assert.equal(state.questions.length, questions.length);
+  game.startTimer(state, 0);
+  assert.equal(game.secondsLeft(state, 500), game.SPEED_SECONDS);
+  for (let n = 0; n < 3; n++) {
+    game.answer(state, game.currentQuestion(state).answerIndex, 1_000);
+    game.next(state);
+  }
+  assert.equal(game.createEntry(state, "", new Date()), null);
+  assert.equal(game.secondsLeft(state, 61_000), 0);
+  game.timeUp(state);
+  assert.equal(game.answer(state, 0, 61_000), null);
+  const e = game.createEntry(state, "빠름", new Date());
+  assert.equal(e.score, 30);
+  assert.equal(e.durationSec, game.SPEED_SECONDS);
+  assert.equal(game.maxScore(state), null);
+  assert.equal(game.categoryResults(state).reduce((n, c) => n + c.total, 0), 3);
 });
 
 test("한 판 전체: 점수, 카테고리별 정답 수, 소요 시간", () => {
@@ -55,19 +84,24 @@ test("한 판 전체: 점수, 카테고리별 정답 수, 소요 시간", () => 
   game.startTimer(state, 1_000);
   // 한국사 전부 정답, 과학 홀수 번째만 정답, 지리 전부 오답, 일반상식 첫 문제만 정답
   const plan = [(i) => true, (i) => i % 2 === 0, () => false, (i) => i === 0];
-  for (let n = 0; n < 40; n++) {
+  const total = questions.length;
+  const seen = {};
+  for (let n = 0; n < total; n++) {
     const q = game.currentQuestion(state);
-    const right = plan[Math.floor(n / 10)](n % 10);
+    const i = (seen[q.category] = (seen[q.category] ?? -1) + 1);
+    const right = plan[game.CATEGORIES.indexOf(q.category)](i);
     game.answer(state, right ? q.answerIndex : (q.answerIndex + 1) % 4, 1_000 + (n + 1) * 2_000);
     game.next(state);
   }
-  assert.equal(game.score(state), (10 + 5 + 0 + 1) * 10);
-  assert.equal(game.maxScore(state), 400);
+  const counts = game.CATEGORIES.map((c) => questions.filter((q) => q.category === c).length);
+  const expected = [counts[0], Math.ceil(counts[1] / 2), 0, 1];
+  assert.equal(game.score(state), expected.reduce((a, b) => a + b) * 10);
+  assert.equal(game.maxScore(state), total * 10);
   assert.deepEqual(
     game.categoryResults(state).map((c) => c.correct),
-    [10, 5, 0, 1],
+    expected,
   );
-  assert.equal(game.elapsedSeconds(state), 80);
+  assert.equal(game.elapsedSeconds(state), total * 2);
 });
 
 test("답은 한 번 확정되면 바꿀 수 없고, 답하기 전에는 다음으로 못 간다", () => {
@@ -113,10 +147,10 @@ test("닉네임: 앞뒤 공백 제거, 비면 익명, 10자까지", () => {
   assert.equal(game.normalizeNickname("가나다라마바사아자차카"), "가나다라마바사아자차");
 });
 
-test("40문제를 다 풀지 않으면 기록이 만들어지지 않는다", () => {
+test("모든 문제를 다 풀지 않으면 기록이 만들어지지 않는다", () => {
   const state = game.createGame(questions, seeded(13));
   game.startTimer(state, 0);
-  for (let n = 0; n < 39; n++) {
+  for (let n = 0; n < questions.length - 1; n++) {
     game.answer(state, 0, 1_000);
     game.next(state);
   }

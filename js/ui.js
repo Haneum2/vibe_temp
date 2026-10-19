@@ -20,22 +20,43 @@ function show(root, ...children) {
   onKey = null;
 }
 
-export function renderStart(root, { total, points }, { onStart, onRanking }) {
-  const button = el("button", { class: "primary", onclick: onStart }, "시작하기");
+export function modeLabel(mode) {
+  if (mode.type === "category") return mode.category;
+  return mode.type === "speed" ? "스피드 퀴즈" : "전체 문제";
+}
+
+function modeButton({ mode, count }, speedSeconds, onStart) {
+  const detail = mode.type === "speed" ? `${speedSeconds}초` : `${count}문제`;
+  const cls = mode.type === "category" ? "secondary" : "primary";
+  return el("button", { class: cls, onclick: () => onStart(mode) }, `${modeLabel(mode)} (${detail})`);
+}
+
+export function renderStart(root, { total, points, speedSeconds, modes }, { onStart, onRanking }) {
+  const [full, ...rest] = modes.map((m) => modeButton(m, speedSeconds, onStart));
+  const speed = rest.pop();
   show(
     root,
     el("section", { class: "card" },
       el("h1", {}, "상식 퀴즈"),
       el("ul", { class: "rules" },
-        el("li", {}, `한국사 → 과학 → 지리 → 일반상식, 모두 ${total}문제`),
-        el("li", {}, `정답 1문제당 ${points}점, 만점 ${total * points}점`),
-        el("li", {}, "보기를 누르면 바로 확정돼요. 숫자키 1~4로도 고를 수 있어요."),
+        el("li", {}, `전체 문제: 한국사 → 과학 → 지리 → 일반상식 순서로 ${total}문제`),
+        el("li", {}, "카테고리별: 고른 카테고리 문제만"),
+        el("li", {}, `스피드 퀴즈: ${speedSeconds}초 안에 무작위 순서로 최대한 많이, 해설 없이 바로 다음 문제`),
+        el("li", {}, `정답 1문제당 ${points}점. 보기를 누르면 바로 확정돼요. 숫자키 1~4로도 고를 수 있어요.`),
       ),
-      button,
+      full,
+      el("h2", { class: "mode-heading" }, "카테고리별"),
+      el("div", { class: "mode-grid" }, ...rest),
+      speed,
       el("button", { class: "secondary", onclick: onRanking }, "순위 보기"),
     ),
   );
-  button.focus();
+  full.focus();
+}
+
+export function updateTimer(root, seconds) {
+  const timer = root.querySelector(".timer");
+  if (timer) timer.textContent = `${seconds}초`;
 }
 
 export function renderQuestion(root, view, onChoose) {
@@ -51,13 +72,15 @@ export function renderQuestion(root, view, onChoose) {
     el("section", { class: "card" },
       el("header", { class: "status" },
         el("span", { class: "category" }, view.category),
-        el("span", {}, `${view.number}/${view.total}`),
+        el("span", {}, view.total ? `${view.number}/${view.total}` : `${view.number}번째`),
+        view.secondsLeft !== null ? el("span", { class: "timer", role: "timer" }, `${view.secondsLeft}초`) : "",
         el("span", { class: "score" }, `${view.score}점`),
       ),
       el("h2", { class: "question" }, view.question),
       el("div", { class: "choices" }, ...buttons),
       el("p", { class: "feedback", "aria-live": "polite" }),
-      el("button", { class: "primary next", disabled: "" }, view.isLast ? "결과 보기" : "다음"),
+      // 스피드 퀴즈는 답하면 바로 넘어가므로 다음 버튼이 없다.
+      view.secondsLeft !== null ? "" : el("button", { class: "primary next", disabled: "" }, view.isLast ? "결과 보기" : "다음"),
     ),
   );
   onKey = (e) => {
@@ -115,19 +138,20 @@ function nicknameForm(maxLength, onSave) {
   return { form, input };
 }
 
-export function renderResult(root, { score, maxScore, categories, seconds, nicknameMax }, { onSave, onRestart }) {
+export function renderResult(root, { mode, score, maxScore, categories, seconds, nicknameMax }, { onSave, onRestart, onHome }) {
   const { form, input } = nicknameForm(nicknameMax, onSave);
   show(
     root,
     el("section", { class: "card" },
-      el("h1", {}, "결과"),
-      el("p", { class: "final-score" }, `${score}점 `, el("small", {}, `/ ${maxScore}점`)),
+      el("h1", {}, `결과 · ${modeLabel(mode)}`),
+      el("p", { class: "final-score" }, `${score}점 `, maxScore !== null ? el("small", {}, `/ ${maxScore}점`) : ""),
       el("ul", { class: "results" },
         ...categories.map((c) => el("li", {}, el("span", {}, c.category), el("span", {}, `${c.correct}/${c.total}`))),
         el("li", {}, el("span", {}, "총 소요 시간"), el("span", {}, formatSeconds(seconds))),
       ),
       form,
       el("button", { class: "secondary", onclick: onRestart }, "다시 하기"),
+      el("button", { class: "secondary", onclick: onHome }, "처음으로"),
     ),
   );
   input.focus();
@@ -168,12 +192,21 @@ function rankingTable(ranking, highlight) {
 }
 
 // error가 있으면 순위표 대신 안내 문구를 보여 준다.
-export function renderRanking(root, { ranking, highlight, error }, { onRestart, onHome }) {
-  const restart = el("button", { class: "primary", onclick: onRestart }, "다시 하기");
+function modeSelect({ list, selected }, onMode) {
+  const select = el("select", { id: "ranking-mode", onchange: (e) => onMode(Number(e.target.value)) },
+    ...list.map((mode, i) => el("option", { value: String(i) }, modeLabel(mode))),
+  );
+  select.value = String(selected);
+  return el("div", { class: "mode-select" }, el("label", { for: "ranking-mode" }, "게임 방식"), select);
+}
+
+export function renderRanking(root, { ranking, highlight, error, modes }, { onMode, onRestart, onHome }) {
+  const restart = el("button", { class: "primary", onclick: onRestart }, `${modeLabel(modes.list[modes.selected])} 다시 하기`);
   show(
     root,
     el("section", { class: "card" },
       el("h1", {}, "순위"),
+      modeSelect(modes, onMode),
       error ? el("p", { class: "notice", role: "alert" }, error) : rankingTable(ranking, highlight),
       el("p", { class: "hint" }, "기록은 이 브라우저에 저장되며, 브라우저 데이터를 지우면 사라집니다."),
       restart,

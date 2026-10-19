@@ -3,8 +3,15 @@ const fs = require("fs");
 const path = require("path");
 
 const CATEGORIES = ["한국사", "과학", "지리", "일반상식"];
-const PER_CATEGORY = 10;
-const DIFFICULTY_PER_CATEGORY = { easy: 4, medium: 4, hard: 2 };
+const DIFFICULTY_PER_CATEGORY = {
+  한국사: { easy: 4, medium: 5, hard: 2 },
+  과학: { easy: 4, medium: 4, hard: 2 },
+  지리: { easy: 4, medium: 4, hard: 2 },
+  일반상식: { easy: 4, medium: 4, hard: 2 },
+};
+const DIFFICULTIES = ["easy", "medium", "hard"];
+const sum = (o) => Object.values(o).reduce((a, b) => a + b, 0);
+const TOTAL = CATEGORIES.reduce((n, cat) => n + sum(DIFFICULTY_PER_CATEGORY[cat]), 0);
 const FIELDS = ["id", "category", "question", "choices", "answerIndex", "difficulty", "explanation", "source"];
 
 const file = path.join(__dirname, "..", "data", "questions.json");
@@ -19,7 +26,7 @@ function checkQuestion(q, i) {
   const at = `#${i} (${q.id ?? "id 없음"})`;
   for (const f of FIELDS) if (isEmpty(q[f])) errors.push(`${at}: 빈 필드 ${f}`);
   if (!CATEGORIES.includes(q.category)) errors.push(`${at}: 알 수 없는 카테고리 ${q.category}`);
-  if (!(q.difficulty in DIFFICULTY_PER_CATEGORY)) errors.push(`${at}: 알 수 없는 난이도 ${q.difficulty}`);
+  if (!DIFFICULTIES.includes(q.difficulty)) errors.push(`${at}: 알 수 없는 난이도 ${q.difficulty}`);
   if (!Array.isArray(q.choices) || q.choices.length !== 4) {
     errors.push(`${at}: 보기는 4개여야 함`);
     return;
@@ -32,13 +39,14 @@ function checkQuestion(q, i) {
 }
 
 function checkCounts() {
-  if (questions.length !== CATEGORIES.length * PER_CATEGORY) {
-    errors.push(`총 문제 수 ${questions.length} (기대 ${CATEGORIES.length * PER_CATEGORY})`);
+  if (questions.length !== TOTAL) {
+    errors.push(`총 문제 수 ${questions.length} (기대 ${TOTAL})`);
   }
   for (const cat of CATEGORIES) {
     const inCat = questions.filter((q) => q.category === cat);
-    if (inCat.length !== PER_CATEGORY) errors.push(`${cat}: ${inCat.length}문제 (기대 ${PER_CATEGORY})`);
-    for (const [level, want] of Object.entries(DIFFICULTY_PER_CATEGORY)) {
+    const perCategory = sum(DIFFICULTY_PER_CATEGORY[cat]);
+    if (inCat.length !== perCategory) errors.push(`${cat}: ${inCat.length}문제 (기대 ${perCategory})`);
+    for (const [level, want] of Object.entries(DIFFICULTY_PER_CATEGORY[cat])) {
       const got = inCat.filter((q) => q.difficulty === level).length;
       if (got !== want) errors.push(`${cat}: ${level} ${got}문제 (기대 ${want})`);
     }

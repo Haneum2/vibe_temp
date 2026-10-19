@@ -50,6 +50,24 @@ h1 { margin: 0 0 12px; font-size: 1.6rem; }
   color: var(--muted);
 }
 .status .category { font-weight: 700; color: var(--primary); }
+.status .timer { font-weight: 700; color: var(--wrong); }
+
+.mode-heading { margin: 16px 0 0; font-size: 1rem; color: var(--muted); }
+.mode-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 8px; }
+
+.mode-select { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+.mode-select label { font-weight: 700; }
+.mode-select select {
+  flex: 1;
+  min-height: 48px;
+  padding: 0 12px;
+  font: inherit;
+  color: var(--text);
+  background: var(--card);
+  border: 2px solid var(--border);
+  border-radius: 8px;
+}
+.mode-select select:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
 
 .question { font-size: 1.2rem; margin: 16px 0; word-break: keep-all; }
 

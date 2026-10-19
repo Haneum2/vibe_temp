@@ -1,7 +1,8 @@
 # 상식 퀴즈
 
-4지선다 상식 퀴즈 웹 앱. 한국사 → 과학 → 지리 → 일반상식 순서로 카테고리별 10문제, 총 40문제(정답당 10점, 만점 400점).
-서버나 빌드 도구 없이 정적 파일(HTML, CSS, 바닐라 JavaScript)로 동작하고, 순위는 브라우저 `localStorage`에 상위 10개까지 저장한다.
+4지선다 상식 퀴즈 웹 앱. 한국사 11문제, 과학·지리·일반상식 각 10문제, 총 41문제(정답당 10점).
+게임 방식은 셋 중에서 고른다: 전체 문제(카테고리 순서대로 41문제, 만점 410점), 카테고리별(고른 카테고리만), 스피드 퀴즈(60초 안에 무작위 순서로 최대한 많이).
+서버나 빌드 도구 없이 정적 파일(HTML, CSS, 바닐라 JavaScript)로 동작하고, 순위는 게임 방식별로 브라우저 `localStorage`에 상위 10개까지 저장한다.
 
 ## 실행
 
@@ -18,11 +19,11 @@ python3 -m http.server 8000   # Windows에서는 python -m http.server 8000
 ```
 index.html                  한 페이지 앱. js/app.js를 모듈로 불러온다
 css/style.css               화면 스타일 (360px 모바일 대응, 대비 4.5:1 이상)
-data/questions.json         문제 40개
+data/questions.json         문제 41개
 js/app.js                   진입점. 문제를 불러와 game ↔ ui ↔ storage를 잇는다
 js/game.js                  순수 게임 로직: 출제·셔플·채점·시간·순위 정렬 (DOM 없음)
 js/ui.js                    화면 렌더링과 이벤트 (게임 규칙 없음)
-js/storage.js               순위 저장소: getRanking() / saveEntry(entry) (localStorage)
+js/storage.js               순위 저장소: getRanking(mode) / saveEntry(entry, mode) (localStorage)
 scripts/validate-questions.js  문제 데이터 검증 (Node)
 scripts/test-game.mjs       game.js / storage.js 테스트 (Node 내장 test 러너)
 ```
@@ -48,7 +49,7 @@ scripts/test-game.mjs       game.js / storage.js 테스트 (Node 내장 test 러
 
 - `category`: `한국사` · `과학` · `지리` · `일반상식` 중 하나. id 접두어는 각각 `history-` · `science-` · `geography-` · `general-`.
 - `answerIndex`: 0~3. 화면에서는 보기가 섞이지만 정답 판정은 자동으로 맞춰진다.
-- 카테고리마다 정확히 10문제, 난이도는 easy 4 · medium 4 · hard 2. 문제를 늘리려면 검증 스크립트의 기준도 함께 바꿔야 한다.
+- 카테고리별 난이도 수는 검증 스크립트의 `DIFFICULTY_PER_CATEGORY`로 정해진다(지금은 easy 4 · medium 4 · hard 2, 한국사만 medium 5). 문제를 늘리려면 이 기준도 함께 바꿔야 한다.
 - 작성 기준(정답 하나, 최상급 표현의 기준, 시점 명시, 교차 검증 등)은 `CLAUDE.md`의 문제 데이터 규칙을 따른다.
 
 고친 뒤에는 반드시 검증한다.

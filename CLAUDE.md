@@ -3,9 +3,12 @@
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
 ## 제품 요약
-- 4지선다 상식 퀴즈. 카테고리 4개(한국사, 과학, 지리, 일반상식), 카테고리별 10문제, 총 40문제.
-- 한 판 = 40문제 전체. 카테고리 순서(한국사 → 과학 → 지리 → 일반상식)대로 10문제씩 진행.
-- 정답 1문제당 10점, 만점 400점.
+- 4지선다 상식 퀴즈. 카테고리 4개(한국사, 과학, 지리, 일반상식), 총 41문제(한국사 11, 나머지 10).
+- 게임 방식은 시작 화면에서 고른다. 방식 목록은 `js/game.js`의 `MODES`.
+  - 전체 문제: 41문제 전체를 카테고리 순서(한국사 → 과학 → 지리 → 일반상식)대로 진행. 만점 410점.
+  - 카테고리별: 고른 카테고리 문제만 진행.
+  - 스피드 퀴즈: 60초(`SPEED_SECONDS`) 안에 전체 문제를 무작위 순서로, 해설 없이 바로 다음 문제. 만점 없음.
+- 정답 1문제당 10점. 순위는 방식(카테고리별은 카테고리마다)별로 따로 저장한다.
 - 서버 없이 정적 파일(HTML, CSS, 바닐라 JavaScript)로 동작. 프레임워크·빌드 도구·npm 의존성 금지.
 
 ## 명령어
@@ -28,7 +31,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## 문제 데이터 규칙 (`data/questions.json`)
 - 형식: `{ id, category, question, choices(4개), answerIndex(0~3), difficulty(easy|medium|hard), explanation, source }`
 - id는 `history-01`, `science-01`, `geography-01`, `general-01` 형식.
-- 카테고리마다 난이도 easy 4, medium 4, hard 2 (검증 스크립트가 확인한다).
+- 카테고리마다 난이도 easy 4, medium 4, hard 2. 한국사만 medium 5 (검증 스크립트의 `DIFFICULTY_PER_CATEGORY`가 확인한다).
 - 정답은 하나만. 시간이 지나면 바뀌는 정보(현직 인물, 인구, 순위 등)는 금지.
 - 보기 길이와 문체를 비슷하게 맞추고, '모두 정답'·'해당 없음' 보기는 금지.
 - `source`에는 근거를 확인할 수 있는 출처 이름이나 링크를 적는다.
