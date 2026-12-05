@@ -1,0 +1,268 @@
+:root {
+  --cat-work: #3b82f6;
+  --cat-personal: #10b981;
+  --cat-study: #f59e0b;
+  --text: #1f2937;
+  --muted: #9ca3af;
+  --border: #e5e7eb;
+  --bg: #f9fafb;
+  --surface: #fff;
+  --hint: #6b7280;
+  --accent-bg: #eef2ff;
+  --accent: #6366f1;
+  --error-bg: #fee2e2;
+  --error: #b91c1c;
+  --touch: 40px;
+  color-scheme: light;
+}
+
+/* 다크 모드: 직접 고른 값(data-theme)이 우선이고, 없으면 운영체제 설정을 따른다 */
+:root[data-theme="dark"] {
+  --text: #e5e7eb;
+  --muted: #9ca3af;
+  --border: #374151;
+  --bg: #111827;
+  --surface: #1f2937;
+  --hint: #9ca3af;
+  --accent-bg: #312e81;
+  --accent: #818cf8;
+  --error-bg: #450a0a;
+  --error: #fca5a5;
+  color-scheme: dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --text: #e5e7eb;
+    --muted: #9ca3af;
+    --border: #374151;
+    --bg: #111827;
+    --surface: #1f2937;
+    --hint: #9ca3af;
+    --accent-bg: #312e81;
+    --accent: #818cf8;
+    --error-bg: #450a0a;
+    --error: #fca5a5;
+    color-scheme: dark;
+  }
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  font-family: system-ui, -apple-system, "Malgun Gothic", sans-serif;
+  color: var(--text);
+  background: var(--bg);
+}
+
+.app {
+  max-width: 640px;
+  margin: 0 auto;
+  padding: 16px;
+}
+
+button, select, input[type="text"], textarea {
+  font: inherit;
+  color: var(--text);
+  background: var(--surface);
+  min-height: var(--touch);
+}
+
+button {
+  min-width: var(--touch);
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  cursor: pointer;
+}
+
+/* 헤더 */
+.app-header {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.app-header h1 { margin: 0; }
+.today { margin: 0 0 0 auto; color: var(--muted); }
+#theme-toggle { flex-shrink: 0; align-self: center; }
+
+/* 진행률 */
+.progress { margin: 16px 0; }
+.progress progress { width: 100%; height: 12px; }
+#progress-text { margin: 8px 0; }
+.cat-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.cat-stat {
+  padding: 4px 10px;
+  border-left: 4px solid;
+  background: var(--surface);
+  border-radius: 4px;
+}
+
+/* 카테고리 색 */
+[data-category="work"] { --cat: var(--cat-work); }
+[data-category="personal"] { --cat: var(--cat-personal); }
+[data-category="study"] { --cat: var(--cat-study); }
+.cat-stat { border-color: var(--cat); }
+
+/* 입력 줄 */
+.todo-form {
+  display: flex;
+  gap: 8px;
+}
+.todo-form input {
+  flex: 1;
+  min-width: 0;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.todo-form select {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+/* 자동 분류 */
+.classify-bar {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+#auto-classify[aria-pressed="true"] {
+  background: var(--accent-bg);
+  border-color: var(--accent);
+}
+.classify-dialog {
+  width: min(480px, calc(100% - 32px));
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--text);
+  background: var(--surface);
+}
+.classify-dialog::backdrop { background: rgb(0 0 0 / 0.4); }
+.classify-dialog h2 { margin: 0 0 8px; font-size: 1.2em; }
+.classify-dialog .hint { margin: 0 0 12px; color: var(--hint); font-size: 0.9em; }
+.classify-dialog label { display: block; margin-top: 8px; font-weight: 600; }
+.classify-dialog textarea {
+  width: 100%;
+  font: inherit;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+#kw-reset { margin-right: auto; }
+
+/* 필터 탭 */
+.filters {
+  display: flex;
+  gap: 8px;
+  margin: 16px 0;
+}
+.filter-btn { flex: 1; }
+.filter-btn.active {
+  background: var(--text);
+  color: var(--surface);
+  border-color: var(--text);
+}
+
+/* 목록 */
+.todo-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.todo-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+  margin-bottom: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.todo-check {
+  width: var(--touch);
+  height: var(--touch);
+  margin: 0;
+  flex-shrink: 0;
+}
+.todo-title {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.cat-label {
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.8em;
+  color: #fff;
+  background: var(--cat);
+}
+.edit-btn, .delete-btn, .save-btn, .cancel-btn { flex-shrink: 0; padding: 0 8px; }
+
+/* 편집 중 항목 */
+.edit-input {
+  flex: 1;
+  min-width: 0;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.edit-category {
+  flex-shrink: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.todo-title { cursor: text; }
+
+button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.empty {
+  padding: 24px 8px;
+  text-align: center;
+  color: var(--muted);
+}
+
+.save-error {
+  margin: 0 0 8px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: var(--error-bg);
+  color: var(--error);
+}
+
+/* 완료 항목 */
+.done .todo-title {
+  text-decoration: line-through;
+  color: var(--muted);
+}
+.done .cat-label { opacity: 0.5; }
+
+/* 하단 */
+.app-footer {
+  margin-top: 16px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
