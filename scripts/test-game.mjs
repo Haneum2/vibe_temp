@@ -177,3 +177,65 @@ test("storage: 저장하면 정렬·10개 제한이 적용되고, localStorage�
   await assert.rejects(storage.saveEntry(entry(10, 1, "2026-01-01T00:00:00Z")));
   await assert.rejects(storage.getRanking());
 });
+
+function finishedGame(seed, pickCorrect) {
+  const state = game.createGame(questions, seeded(seed), { type: "category", category: "과학" });
+  game.startTimer(state, 0);
+  state.questions.forEach((q, i) => {
+    game.answer(state, pickCorrect(i) ? q.answerIndex : (q.answerIndex + 1) % 4, 20_000);
+    game.next(state);
+  });
+  return state;
+}
+
+test("세부 통계와 플레이 기록: 정답 수·정답률·난이도별이 맞는다", () => {
+  const state = finishedGame(3, (i) => i < 7);
+  const stats = game.gameStats(state);
+  assert.deepEqual([stats.correct, stats.wrong, stats.accuracy, stats.perQuestion], [7, 3, 70, 2]);
+  assert.equal(stats.difficulties.reduce((n, d) => n + d.total, 0), 10);
+  const r = game.createRecord(state, new Date("2026-12-06T00:00:00Z"));
+  assert.deepEqual([r.mode, r.score, r.correct, r.answered], ["category:과학", 70, 7, 10]);
+  assert.deepEqual(r.categories["과학"], { correct: 7, total: 10 });
+  assert.equal(game.createRecord(game.createGame(questions), new Date()), null);
+});
+
+test("통계 요약: 합계·정답률·방식별 최고 점수, 깨진 기록은 0으로", () => {
+  const a = game.createRecord(finishedGame(1, () => true), new Date("2026-12-01T00:00:00Z"));
+  const b = game.createRecord(finishedGame(2, (i) => i < 5), new Date("2026-12-02T00:00:00Z"));
+  const s = game.summarizeHistory([a, b, {}]);
+  assert.deepEqual([s.games, s.totalScore, s.correct, s.answered, s.accuracy], [3, 150, 15, 20, 75]);
+  assert.equal(s.modes.find((m) => m.mode.category === "과학").best, 100);
+  assert.equal(s.modes.find((m) => m.mode.type === "full").best, null);
+  assert.equal(s.recent[0], b);
+  assert.equal(game.summarizeHistory([]).accuracy, 0);
+});
+
+test("프로필: 깨진 값은 기본값으로", () => {
+  assert.deepEqual(game.normalizeProfile(null), { nickname: "익명", avatar: game.AVATARS[0] });
+  assert.deepEqual(game.normalizeProfile({ nickname: "  철수 ", avatar: "🦊" }), { nickname: "철수", avatar: "🦊" });
+  assert.equal(game.normalizeProfile({ avatar: "<b>" }).avatar, game.AVATARS[0]);
+});
+
+test("storage: 백업 → 초기화 → 복원하면 데이터가 돌아오고, 잘못된 백업은 거부", async () => {
+  const fake = {};
+  Object.defineProperties(fake, {
+    getItem: { value: (k) => (Object.hasOwn(fake, k) ? fake[k] : null) },
+    setItem: { value: (k, v) => (fake[k] = String(v)) },
+    removeItem: { value: (k) => delete fake[k] },
+  });
+  Object.defineProperty(globalThis, "localStorage", { value: fake, configurable: true });
+  const storage = await import("../js/storage.js");
+  fake["other-app"] = "keep";
+  await storage.saveProfile({ nickname: "영희", avatar: "🐱" });
+  await storage.addRecord({ score: 10 });
+  const backup = await storage.exportData();
+  await storage.resetData();
+  assert.equal(await storage.getProfile(), null);
+  assert.equal(fake["other-app"], "keep");
+  await storage.restoreData(storage.parseBackup(JSON.stringify(backup)));
+  assert.deepEqual(await storage.getProfile(), { nickname: "영희", avatar: "🐱" });
+  assert.deepEqual(await storage.getHistory(), [{ score: 10 }]);
+  assert.throws(() => storage.parseBackup("{}"));
+  assert.throws(() => storage.parseBackup(JSON.stringify({ app: "quiz", data: { "evil": "1" } })));
+  assert.throws(() => storage.parseBackup("not json"));
+});

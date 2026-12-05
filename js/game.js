@@ -121,10 +121,11 @@ export function normalizeNickname(input) {
 }
 
 // 게임이 끝나지 않았으면 기록하지 않는다(null).
-export function createEntry(game, nickname, now) {
+export function createEntry(game, nickname, now, avatar = AVATARS[0]) {
   if (!isFinished(game)) return null;
   return {
     nickname: normalizeNickname(nickname),
+    avatar: normalizeProfile({ avatar }).avatar,
     score: score(game),
     categoryCorrect: Object.fromEntries(categoryResults(game).map((c) => [c.category, c.correct])),
     durationSec: elapsedSeconds(game),
@@ -139,4 +140,94 @@ export function compareEntries(a, b) {
 
 export function rankEntries(entries) {
   return [...entries].sort(compareEntries).slice(0, RANKING_SIZE);
+}
+
+// ── 세부 통계 · 플레이 기록 · 프로필 ──
+
+export const DIFFICULTIES = [["easy", "쉬움"], ["medium", "보통"], ["hard", "어려움"]];
+
+function answeredIndexes(game, pick) {
+  return game.questions.flatMap((q, i) => (game.answers[i] && pick(q) ? [i] : []));
+}
+
+function tally(game, pick) {
+  const indexes = answeredIndexes(game, pick);
+  return { correct: indexes.filter((i) => game.answers[i].correct).length, total: indexes.length };
+}
+
+export function difficultyResults(game) {
+  return DIFFICULTIES.map(([key, label]) => ({ key, label, ...tally(game, (q) => q.difficulty === key) }));
+}
+
+export function percent(correct, total) {
+  return total ? Math.round((correct / total) * 100) : 0;
+}
+
+// 결과 화면에 쓰는 세부 통계. 문제당 시간은 푼 문제 기준.
+export function gameStats(game) {
+  const { correct, total } = tally(game, () => true);
+  const seconds = elapsedSeconds(game);
+  return {
+    correct,
+    wrong: total - correct,
+    answered: total,
+    accuracy: percent(correct, total),
+    seconds,
+    perQuestion: total ? Math.round((seconds / total) * 10) / 10 : 0,
+    categories: categoryResults(game).filter((c) => c.total > 0),
+    difficulties: difficultyResults(game).filter((d) => d.total > 0),
+  };
+}
+
+// 순위와 별개로, 끝난 게임은 모두 기록해 통계에 쓴다.
+export function createRecord(game, now) {
+  if (!isFinished(game)) return null;
+  const { correct, answered, seconds } = gameStats(game);
+  return {
+    mode: modeKey(game.mode),
+    score: score(game),
+    correct,
+    answered,
+    durationSec: seconds,
+    categories: Object.fromEntries(categoryResults(game).map((c) => [c.category, { correct: c.correct, total: c.total }])),
+    playedAt: now.toISOString(),
+  };
+}
+
+function sum(list, pick) {
+  return list.reduce((acc, item) => acc + (Number(pick(item)) || 0), 0);
+}
+
+// 기록 목록 → 대시보드 요약. 깨진 기록의 빈 값은 0으로 센다.
+export function summarizeHistory(history) {
+  const correct = sum(history, (r) => r.correct);
+  const answered = sum(history, (r) => r.answered);
+  return {
+    games: history.length,
+    totalScore: sum(history, (r) => r.score),
+    correct,
+    answered,
+    accuracy: percent(correct, answered),
+    totalSec: sum(history, (r) => r.durationSec),
+    categories: CATEGORIES.map((category) => {
+      const c = sum(history, (r) => r.categories?.[category]?.correct);
+      const t = sum(history, (r) => r.categories?.[category]?.total);
+      return { category, correct: c, total: t, accuracy: percent(c, t) };
+    }),
+    modes: MODES.map((mode) => {
+      const games = history.filter((r) => r.mode === modeKey(mode));
+      return { mode, games: games.length, best: games.length ? Math.max(...games.map((r) => r.score)) : null };
+    }),
+    recent: [...history].sort((a, b) => String(b.playedAt ?? "").localeCompare(String(a.playedAt ?? ""))).slice(0, 10),
+  };
+}
+
+export const AVATARS = ["🙂", "😎", "🤓", "🦊", "🐱", "🐶", "🐼", "🐯", "🦉", "🐧", "🚀", "🌟"];
+
+// 저장된 프로필이 깨졌거나 없어도 항상 쓸 수 있는 값을 돌려준다.
+export function normalizeProfile(profile) {
+  return {
+    nickname: normalizeNickname(profile?.nickname),
+    avatar: AVATARS.includes(profile?.avatar) ? profile.avatar : AVATARS[0],
+  };
 }

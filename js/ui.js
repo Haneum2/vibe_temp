@@ -122,45 +122,50 @@ function formatSeconds(seconds) {
   return m > 0 ? `${m}분 ${s}초` : `${s}초`;
 }
 
-function nicknameForm(maxLength, onSave) {
-  const input = el("input", { id: "nickname", maxlength: String(maxLength), placeholder: "비우면 익명", autocomplete: "off" });
-  const save = el("button", { type: "submit", class: "primary" }, "기록 저장");
-  const form = el("form", { class: "save-form" },
-    el("label", { for: "nickname" }, `닉네임 (1~${maxLength}자)`),
-    el("div", { class: "save-row" }, input, save),
-    el("p", { class: "notice", role: "alert" }),
-  );
-  form.addEventListener("submit", (e) => {
-    e.preventDefault();
-    save.disabled = true;
-    onSave(input.value);
-  });
-  return { form, input };
+function statRow(label, value) {
+  return el("li", {}, el("span", {}, label), el("span", {}, value));
 }
 
-export function renderResult(root, { mode, score, maxScore, categories, seconds, nicknameMax }, { onSave, onRestart, onHome }) {
-  const { form, input } = nicknameForm(nicknameMax, onSave);
+// 막대는 장식(aria-hidden), 수치는 글자로 함께 보여 준다.
+function barRow(label, correct, total) {
+  const pct = total ? Math.round((correct / total) * 100) : 0;
+  return el("li", { class: "bar-row" },
+    el("span", { class: "bar-label" }, label),
+    el("span", { class: "bar", "aria-hidden": "true" }, el("span", { style: `width:${pct}%` })),
+    el("span", { class: "bar-value" }, total ? `${correct}/${total} (${pct}%)` : "기록 없음"),
+  );
+}
+
+export function renderResult(root, { mode, score, maxScore, stats, nickname }, { onRanking, onRestart, onHome }) {
+  const ranking = el("button", { class: "primary", onclick: () => { ranking.disabled = true; onRanking(); } }, "순위 확인");
   show(
     root,
     el("section", { class: "card" },
       el("h1", {}, `결과 · ${modeLabel(mode)}`),
       el("p", { class: "final-score" }, `${score}점 `, maxScore !== null ? el("small", {}, `/ ${maxScore}점`) : ""),
       el("ul", { class: "results" },
-        ...categories.map((c) => el("li", {}, el("span", {}, c.category), el("span", {}, `${c.correct}/${c.total}`))),
-        el("li", {}, el("span", {}, "총 소요 시간"), el("span", {}, formatSeconds(seconds))),
+        statRow("정답 / 오답", `${stats.correct} / ${stats.wrong}`),
+        statRow("정답률", `${stats.accuracy}%`),
+        statRow("문제당 평균 시간", `${stats.perQuestion}초`),
+        statRow("총 소요 시간", formatSeconds(stats.seconds)),
       ),
-      form,
+      el("h2", { class: "mode-heading" }, "카테고리별"),
+      el("ul", { class: "bars" }, ...stats.categories.map((c) => barRow(c.category, c.correct, c.total))),
+      el("h2", { class: "mode-heading" }, "난이도별"),
+      el("ul", { class: "bars" }, ...stats.difficulties.map((d) => barRow(d.label, d.correct, d.total))),
+      el("p", { class: "hint" }, `「${nickname}」 이름으로 순위에 올라가요. 이름은 상단 [프로필]에서 바꿀 수 있어요.`),
+      el("p", { class: "notice", role: "alert" }),
+      ranking,
       el("button", { class: "secondary", onclick: onRestart }, "다시 하기"),
       el("button", { class: "secondary", onclick: onHome }, "처음으로"),
     ),
   );
-  input.focus();
+  ranking.focus();
 }
 
-// 저장 실패: 폼 안에 안내만 띄우고 게임은 계속(다시 하기 가능).
+// 저장 실패: 안내만 띄우고 게임은 계속(다시 하기 가능).
 export function showSaveError(root, message) {
-  root.querySelector(".save-form .notice").textContent = message;
-  root.querySelector(".save-form button").remove();
+  root.querySelector(".notice").textContent = message;
   root.querySelector(".secondary").focus();
 }
 
@@ -172,7 +177,7 @@ function formatDate(iso) {
 
 function rankingRow(entry, rank, isMine) {
   // 닉네임은 el()이 텍스트 노드로 넣으므로 HTML로 해석되지 않는다.
-  const name = el("td", { class: "name" }, entry.nickname);
+  const name = el("td", { class: "name" }, `${entry.avatar ?? ""} ${entry.nickname}`.trim());
   if (isMine) name.append(el("span", { class: "badge" }, "방금"));
   return el("tr", isMine ? { class: "mine", "aria-current": "true" } : {},
     el("td", {}, String(rank)),
@@ -214,6 +219,123 @@ export function renderRanking(root, { ranking, highlight, error, modes }, { onMo
     ),
   );
   restart.focus();
+}
+
+export function bindNav({ onHome, onStats, onProfile }) {
+  document.getElementById("nav-home").addEventListener("click", onHome);
+  document.getElementById("nav-stats").addEventListener("click", onStats);
+  document.getElementById("nav-profile").addEventListener("click", onProfile);
+}
+
+function formatDuration(seconds) {
+  const h = Math.floor(seconds / 3600);
+  return h > 0 ? `${h}시간 ${formatSeconds(seconds % 3600)}` : formatSeconds(seconds);
+}
+
+function summaryTiles(summary) {
+  const tile = (label, value) => el("div", { class: "tile" }, el("span", { class: "tile-value" }, value), el("span", { class: "tile-label" }, label));
+  return el("div", { class: "tiles" },
+    tile("총 게임", `${summary.games}판`),
+    tile("총 점수", `${summary.totalScore}점`),
+    tile("정답률", `${summary.accuracy}%`),
+  );
+}
+
+function recentTable(recent) {
+  if (recent.length === 0) return el("p", { class: "hint" }, "아직 플레이 기록이 없어요.");
+  return el("table", { class: "ranking" },
+    el("thead", {}, el("tr", {}, ...["날짜", "방식", "점수", "정답"].map((h) => el("th", { scope: "col" }, h)))),
+    el("tbody", {}, ...recent.map((r) => el("tr", {},
+      el("td", {}, formatDate(r.playedAt)),
+      el("td", {}, r.modeLabel),
+      el("td", {}, `${r.score}`),
+      el("td", {}, `${r.correct}/${r.answered}`),
+    ))),
+  );
+}
+
+export function renderStats(root, summary, { onHome }) {
+  const home = el("button", { class: "secondary", onclick: onHome }, "처음으로");
+  show(
+    root,
+    el("section", { class: "card" },
+      el("h1", {}, "통계"),
+      summaryTiles(summary),
+      el("ul", { class: "results" },
+        statRow("맞힌 문제 / 푼 문제", `${summary.correct} / ${summary.answered}`),
+        statRow("총 플레이 시간", formatDuration(summary.totalSec)),
+      ),
+      el("h2", { class: "mode-heading" }, "카테고리별 정답률"),
+      el("ul", { class: "bars" }, ...summary.categories.map((c) => barRow(c.category, c.correct, c.total))),
+      el("h2", { class: "mode-heading" }, "방식별 최고 점수"),
+      el("ul", { class: "results" }, ...summary.modes.map((m) =>
+        statRow(modeLabel(m.mode), m.best === null ? "기록 없음" : `${m.best}점 (${m.games}판)`))),
+      el("h2", { class: "mode-heading" }, "최근 게임"),
+      recentTable(summary.recent),
+      home,
+    ),
+  );
+  home.focus();
+}
+
+function avatarPicker(avatars, selected) {
+  return el("fieldset", { class: "avatars" },
+    el("legend", {}, "아바타"),
+    ...avatars.map((a, i) => el("label", { class: "avatar" },
+      el("input", { type: "radio", name: "avatar", value: a, ...(a === selected ? { checked: "" } : {}), "aria-label": `아바타 ${i + 1}` }),
+      el("span", { "aria-hidden": "true" }, a),
+    )),
+  );
+}
+
+export function renderProfile(root, { profile, avatars, nicknameMax, summary }, { onSave, onBackup, onRestore, onReset }) {
+  const input = el("input", { id: "nickname", maxlength: String(nicknameMax), autocomplete: "off" });
+  input.value = profile.nickname;
+  const file = el("input", { type: "file", accept: "application/json,.json", hidden: "" });
+  file.addEventListener("change", () => file.files[0] && onRestore(file.files[0]));
+  const form = el("form", { class: "save-form" },
+    el("label", { for: "nickname" }, `닉네임 (1~${nicknameMax}자)`),
+    el("div", { class: "save-row" }, input),
+    avatarPicker(avatars, profile.avatar),
+    el("button", { type: "submit", class: "primary" }, "저장"),
+  );
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    onSave({ nickname: input.value, avatar: form.elements.avatar.value });
+  });
+  show(
+    root,
+    el("section", { class: "card" },
+      el("h1", {}, el("span", { class: "profile-avatar" }, profile.avatar), ` ${profile.nickname}`),
+      summaryTiles(summary),
+      form,
+      el("p", { class: "message", role: "status" }),
+      el("div", { class: "mode-grid" },
+        el("button", { class: "secondary", onclick: onBackup }, "데이터 백업"),
+        el("button", { class: "secondary", onclick: () => file.click() }, "데이터 복원"),
+      ),
+      file,
+      el("button", { class: "danger", onclick: onReset }, "초기화"),
+    ),
+  );
+  input.focus();
+}
+
+export function showMessage(root, text, isError = false) {
+  const msg = root.querySelector(".message");
+  msg.textContent = text;
+  msg.classList.toggle("error", isError);
+}
+
+// JSON 파일 내려받기. 브라우저 기본 다운로드를 쓴다.
+export function downloadJson(filename, data) {
+  const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
+  el("a", { href: url, download: filename }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export function confirmAction(message) {
+  return window.confirm(message);
 }
 
 export function renderError(root, message) {

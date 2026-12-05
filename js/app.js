@@ -65,26 +65,41 @@ function startCountdown(ctx) {
 const SAVE_ERROR = "순위를 저장할 수 없습니다. 브라우저 저장소를 쓸 수 없는 환경이에요. 게임은 계속할 수 있어요.";
 const LOAD_ERROR = "순위를 불러올 수 없습니다. 브라우저 저장소를 쓸 수 없는 환경이에요.";
 
-function showResult(ctx) {
+// 저장소를 못 써도 게임은 계속한다. 실패하면 fallback.
+async function safely(task, fallback) {
+  try {
+    return await task();
+  } catch {
+    return fallback;
+  }
+}
+
+async function loadProfile() {
+  return game.normalizeProfile(await safely(storage.getProfile, null));
+}
+
+async function showResult(ctx) {
   const { root, state, questions } = ctx;
   clearInterval(ctx.timer);
+  const record = game.createRecord(state, new Date());
+  if (record) await safely(() => storage.addRecord(record));
+  const profile = await loadProfile();
   const summary = {
     mode: state.mode,
     score: game.score(state),
     maxScore: game.maxScore(state),
-    categories: game.categoryResults(state).filter((c) => c.total > 0),
-    seconds: game.elapsedSeconds(state),
-    nicknameMax: game.NICKNAME_MAX,
+    stats: game.gameStats(state),
+    nickname: profile.nickname,
   };
   ui.renderResult(root, summary, {
-    onSave: (nickname) => save(ctx, nickname),
+    onRanking: () => save(ctx, profile),
     onRestart: () => play(root, questions, state.mode),
     onHome: () => showStart(root, questions),
   });
 }
 
-async function save({ root, state, questions }, nickname) {
-  const entry = game.createEntry(state, nickname, new Date());
+async function save({ root, state, questions }, profile) {
+  const entry = game.createEntry(state, profile.nickname, new Date(), profile.avatar);
   if (!entry) return; // 게임이 끝나지 않았으면 기록하지 않는다
   try {
     const ranking = await storage.saveEntry(entry, game.modeKey(state.mode));
@@ -111,15 +126,26 @@ function showRanking(root, questions, mode, view) {
   });
 }
 
+// 진행 중인 게임. 상단 메뉴로 화면을 떠나면 스피드 타이머를 멈춰야 한다.
+let active = null;
+
+function leaveGame() {
+  if (active) clearInterval(active.timer);
+  active = null;
+}
+
 function play(root, questions, mode) {
+  leaveGame();
   const state = game.createGame(questions, Math.random, mode);
   game.startTimer(state, Date.now());
   const ctx = { root, state, questions, timer: null };
+  active = ctx;
   showQuestion(ctx);
   if (isSpeed(state)) startCountdown(ctx);
 }
 
 function showStart(root, questions) {
+  leaveGame();
   const info = {
     total: questions.length,
     points: game.POINTS_PER_CORRECT,
@@ -135,10 +161,82 @@ function showStart(root, questions) {
   });
 }
 
+const modeByKey = (key) => game.MODES.find((m) => game.modeKey(m) === key);
+
+async function loadSummary() {
+  return game.summarizeHistory(await safely(storage.getHistory, []));
+}
+
+async function showStats(root, questions) {
+  leaveGame();
+  const summary = await loadSummary();
+  summary.recent = summary.recent.map((r) => ({ ...r, modeLabel: modeByKey(r.mode) ? ui.modeLabel(modeByKey(r.mode)) : "-" }));
+  ui.renderStats(root, summary, { onHome: () => showStart(root, questions) });
+}
+
+async function showProfile(root, questions, message) {
+  leaveGame();
+  const view = { profile: await loadProfile(), avatars: game.AVATARS, nicknameMax: game.NICKNAME_MAX, summary: await loadSummary() };
+  const reload = (text, isError) => showProfile(root, questions, { text, isError });
+  ui.renderProfile(root, view, {
+    onSave: (profile) => saveProfile(root, profile, reload),
+    onBackup: () => backup(root),
+    onRestore: (file) => restore(root, file, reload),
+    onReset: () => reset(root, reload),
+  });
+  if (message) ui.showMessage(root, message.text, message.isError);
+}
+
+async function saveProfile(root, profile, reload) {
+  try {
+    await storage.saveProfile(game.normalizeProfile(profile));
+    reload("저장했어요.");
+  } catch {
+    ui.showMessage(root, "저장할 수 없습니다. 브라우저 저장소를 쓸 수 없는 환경이에요.", true);
+  }
+}
+
+async function backup(root) {
+  try {
+    const data = await storage.exportData();
+    ui.downloadJson(`quiz-backup-${data.exportedAt.slice(0, 10)}.json`, data);
+    ui.showMessage(root, "백업 파일을 내려받았어요.");
+  } catch {
+    ui.showMessage(root, "백업할 수 없습니다. 브라우저 저장소를 쓸 수 없는 환경이에요.", true);
+  }
+}
+
+async function restore(root, file, reload) {
+  try {
+    const data = storage.parseBackup(await file.text());
+    if (!ui.confirmAction("지금 데이터를 지우고 백업 파일 내용으로 바꿀까요?")) return;
+    await storage.restoreData(data);
+    reload("복원했어요.");
+  } catch (err) {
+    ui.showMessage(root, `복원하지 못했어요. ${err instanceof SyntaxError ? "JSON 파일이 아니에요." : err.message}`, true);
+  }
+}
+
+async function reset(root, reload) {
+  if (!ui.confirmAction("프로필, 순위, 통계를 모두 지울까요? 되돌릴 수 없어요.")) return;
+  try {
+    await storage.resetData();
+    reload("초기화했어요.");
+  } catch {
+    ui.showMessage(root, "초기화할 수 없습니다. 브라우저 저장소를 쓸 수 없는 환경이에요.", true);
+  }
+}
+
 async function main() {
   const root = document.getElementById("app");
   try {
-    showStart(root, await loadQuestions());
+    const questions = await loadQuestions();
+    ui.bindNav({
+      onHome: () => showStart(root, questions),
+      onStats: () => showStats(root, questions),
+      onProfile: () => showProfile(root, questions),
+    });
+    showStart(root, questions);
   } catch (err) {
     ui.renderError(root, `문제를 불러오지 못했습니다 (${err.message}). 로컬 서버로 열었는지 확인해 주세요.`);
   }
