@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PDF 요약</title>
+<style>
+:root {
+  --bg: #f3f5f9; --paper: #fff; --line: #d5dbe6; --ink: #1f2937; --muted: #4b5563;
+  --accent: #2557b8; --accent-d: #1a428f; --soft: #eaf0fb; --err: #9b1c1c; --errbg: #fdecec;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; padding: 16px; color: var(--ink); background: var(--bg);
+  font: 16px/1.65 "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
+}
+main { max-width: 680px; margin: 0 auto; }
+h1 { margin: 8px 0 4px; font-size: 1.5rem; }
+.sub { margin: 0 0 16px; color: var(--muted); }
+button { font: inherit; cursor: pointer; border-radius: 10px; border: 0; padding: 10px 18px; }
+.primary { color: #fff; background: var(--accent); font-weight: bold; }
+.primary:hover:not(:disabled) { background: var(--accent-d); }
+.ghost { background: #fff; color: var(--accent-d); border: 1px solid var(--accent-d); }
+.ghost:hover:not(:disabled) { background: var(--soft); }
+button:disabled { opacity: .55; cursor: not-allowed; }
+:focus-visible { outline: 3px solid #d97706; outline-offset: 2px; }
+#drop {
+  border: 2px dashed #8a97ad; border-radius: 16px; background: var(--paper);
+  padding: 36px 16px; text-align: center; transition: background .15s, border-color .15s;
+}
+#drop.over { border-color: var(--accent); background: var(--soft); border-style: solid; }
+#drop.busy { opacity: .6; }
+#drop p { margin: 0 0 14px; }
+.hint { color: var(--muted); font-size: .9rem; margin-top: 12px !important; margin-bottom: 0 !important; }
+#file { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; }
+.box { margin-top: 14px; padding: 12px 14px; border-radius: 10px; }
+.error { color: var(--err); background: var(--errbg); border: 1px solid #e9b4b4; overflow-wrap: anywhere; }
+.progress { background: var(--paper); border: 1px solid var(--line); }
+.progress .name { font-weight: bold; overflow-wrap: anywhere; }
+.spin::before {
+  content: ""; display: inline-block; width: 14px; height: 14px; margin-right: 8px; vertical-align: -2px;
+  border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: spin 1s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spin::before { animation: none; } }
+.slow { color: var(--muted); margin: 4px 0 0; }
+.progress button { margin-top: 8px; padding: 6px 14px; }
+article { margin-top: 18px; background: var(--paper); border: 1px solid var(--line); border-radius: 16px; padding: 20px 18px; }
+article h2 { margin: 0 0 12px; font-size: 1.3rem; line-height: 1.4; overflow-wrap: anywhere; }
+.one { margin: 0 0 16px; padding: 10px 14px; background: var(--soft); border-left: 4px solid var(--accent); border-radius: 6px; font-weight: bold; overflow-wrap: anywhere; }
+article h3 { margin: 16px 0 6px; font-size: 1rem; color: var(--muted); }
+.body { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+article ul { margin: 0; padding-left: 1.3em; }
+article li { margin-bottom: 6px; overflow-wrap: anywhere; }
+.meta { margin: 16px 0 0; padding-top: 12px; border-top: 1px solid var(--line); color: var(--muted); font-size: .88rem; overflow-wrap: anywhere; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.notice { margin-top: 20px; color: var(--muted); font-size: .85rem; text-align: center; }
+[hidden] { display: none !important; }
+@media (max-width: 420px) { body { padding: 10px; } #drop { padding: 26px 10px; } article { padding: 16px 12px; } .actions button { flex: 1; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>PDF 요약</h1>
+  <p class="sub">PDF 파일을 올리면 제목, 한 줄 요약, 핵심 요약, 주요 포인트를 한국어로 보여 드려요.</p>
+
+  <section id="drop" aria-labelledby="dropTitle">
+    <p id="dropTitle"><strong>여기에 PDF 파일을 끌어다 놓으세요</strong></p>
+    <p>또는</p>
+    <label for="file" class="sr" style="position:absolute;left:-9999px">PDF 파일 선택</label>
+    <input id="file" type="file" accept=".pdf,application/pdf">
+    <button id="pick" type="button" class="primary">파일 선택</button>
+    <p class="hint">PDF 1개, 10MB 이하, 50쪽 이하, 글자가 있는 문서만 가능해요.</p>
+  </section>
+
+  <div id="err" class="box error" role="alert" hidden></div>
+
+  <div id="progress" class="box progress" hidden>
+    <div id="status" role="status" aria-live="polite">
+      <div class="name" id="pname"></div>
+      <div class="spin" id="pstate">업로드·텍스트 추출·요약 중이에요...</div>
+      <div class="slow" id="slow" hidden>긴 문서는 1~2분 걸릴 수 있어요. 조금만 기다려 주세요.</div>
+    </div>
+    <button id="cancel" type="button" class="ghost">취소</button>
+  </div>
+
+  <article id="result" aria-labelledby="rTitle" hidden>
+    <h2 id="rTitle" tabindex="-1"></h2>
+    <p class="one" id="rOne"></p>
+    <h3 id="rSumH">핵심 요약</h3>
+    <p class="body" id="rSum"></p>
+    <h3 id="rPtsH">주요 포인트</h3>
+    <ul id="rPts"></ul>
+    <p class="meta" id="rMeta"></p>
+    <div class="actions">
+      <button id="copy" type="button" class="primary">요약 복사</button>
+      <button id="again" type="button" class="ghost">다른 파일 요약하기</button>
+    </div>
+    <div id="copyMsg" role="status" aria-live="polite" class="slow"></div>
+  </article>
+
+  <p class="notice">문서 내용이 AI 서비스(OpenRouter)로 전송돼요. 민감한 문서는 올리지 마세요.</p>
+</main>
+
+<script>
+(function () {
+  "use strict";
+  var MAX = 10 * 1024 * 1024;
+  var $ = function (id) { return document.getElementById(id); };
+  var drop = $("drop"), input = $("file"), pick = $("pick"), err = $("err"),
+      prog = $("progress"), result = $("result");
+  var busy = false, ctrl = null, slowTimer = null, tick = null, copyText = "", copyTimer = null;
+
+  // 페이지 밖에 놓아도 브라우저가 PDF를 열지 않게 한다.
+  window.addEventListener("dragover", function (e) { e.preventDefault(); });
+  window.addEventListener("drop", function (e) { e.preventDefault(); });
+
+  function showError(msg) { err.textContent = msg; err.hidden = false; }
+  function clearError() { err.hidden = true; err.textContent = ""; }
+
+  function fmtSize(n) {
+    return n >= 1048576 ? (n / 1048576).toFixed(1) + "MB" : Math.max(1, Math.round(n / 1024)) + "KB";
+  }
+
+  function setBusy(on) {
+    busy = on;
+    pick.disabled = on;
+    input.disabled = on;
+    drop.classList.toggle("busy", on);
+    drop.setAttribute("aria-busy", on ? "true" : "false");
+  }
+
+  function validate(file) {
+    var isPdf = /\.pdf$/i.test(file.name) || file.type === "application/pdf";
+    if (!isPdf) return "PDF 파일이 아니에요. 확장자가 .pdf인 파일을 올려 주세요.";
+    if (file.size === 0) return "빈 파일이에요. 내용이 있는 PDF를 올려 주세요.";
+    if (file.size > MAX) return "파일이 너무 커요(" + fmtSize(file.size) + "). 10MB 이하 PDF를 올려 주세요.";
+    return "";
+  }
+
+  function handleFiles(files) {
+    if (busy) return;
+    clearError();
+    if (!files || !files.length) return;
+    if (files.length > 1) { showError("파일은 한 개만 올려 주세요."); return; }
+    var msg = validate(files[0]);
+    if (msg) { showError(msg); return; }
+    upload(files[0]);
+  }
+
+  function stopTimers() { clearTimeout(slowTimer); clearInterval(tick); }
+
+  function upload(file) {
+    result.hidden = true;
+    setBusy(true);
+    $("pname").textContent = file.name + " (" + fmtSize(file.size) + ")";
+    $("slow").hidden = true;
+    prog.hidden = false;
+    var t0 = Date.now();
+    $("pstate").textContent = "업로드·텍스트 추출·요약 중이에요...";
+    tick = setInterval(function () {
+      $("pstate").textContent = "업로드·텍스트 추출·요약 중이에요... " + Math.floor((Date.now() - t0) / 1000) + "초";
+    }, 1000);
+    slowTimer = setTimeout(function () { $("slow").hidden = false; }, 15000);
+
+    ctrl = new AbortController();
+    var cancelled = false;
+    $("cancel").onclick = function () { cancelled = true; ctrl.abort(); };
+
+    fetch("/api/summarize", {
+      method: "POST",
+      headers: { "Content-Type": "application/pdf", "X-Filename": encodeURIComponent(file.name) },
+      body: file,
+      signal: ctrl.signal
+    }).then(function (res) {
+      return res.text().then(function (txt) {
+        var data = null;
+        try { data = JSON.parse(txt); } catch (e) { /* 아래에서 처리 */ }
+        return { res: res, data: data };
+      });
+    }).then(function (r) {
+      if (!r.data || typeof r.data !== "object") {
+        throw new Error("서버 응답을 읽을 수 없어요(HTTP " + r.res.status + "). 잠시 후 다시 시도해 주세요.");
+      }
+      if (!r.res.ok || r.data.error) {
+        var m = r.data.error && r.data.error.message;
+        throw new Error(m || "요약하지 못했어요(HTTP " + r.res.status + "). 다시 시도해 주세요.");
+      }
+      var s = r.data.summary;
+      if (!s || typeof s !== "object") throw new Error("서버 응답 형식이 올바르지 않아요. 다시 시도해 주세요.");
+      render(r.data, file.name);
+    }).catch(function (e) {
+      if (cancelled || (e && e.name === "AbortError")) showError("요약을 취소했어요.");
+      else if (e instanceof TypeError) showError("서버에 연결할 수 없어요. pdf_server.py가 실행 중인지 확인한 뒤 다시 시도해 주세요.");
+      else showError(e.message);
+    }).then(function () {
+      stopTimers();
+      prog.hidden = true;
+      ctrl = null;
+      setBusy(false);
+      input.value = "";
+    });
+  }
+
+  function render(d, fallbackName) {
+    var s = d.summary;
+    var title = typeof s.title === "string" ? s.title : "";
+    var one = typeof s.one_line === "string" ? s.one_line : "";
+    var sum = typeof s.summary === "string" ? s.summary : "";
+    var pts = Array.isArray(s.key_points) ? s.key_points.filter(function (p) { return typeof p === "string" && p; }) : [];
+
+    $("rTitle").textContent = title || "(제목 없음)";
+    $("rOne").textContent = one; $("rOne").hidden = !one;
+    $("rSum").textContent = sum; $("rSum").hidden = $("rSumH").hidden = !sum;
+    var ul = $("rPts");
+    ul.textContent = "";
+    pts.forEach(function (p) { var li = document.createElement("li"); li.textContent = p; ul.appendChild(li); });
+    ul.hidden = $("rPtsH").hidden = !pts.length;
+
+    var meta = [d.filename || fallbackName];
+    if (d.pages != null) meta.push(d.pages + "쪽");
+    if (d.chars != null) meta.push("글자 " + Number(d.chars).toLocaleString("ko-KR") + "자");
+    if (d.chunks != null) meta.push("조각 " + d.chunks + "개");
+    if (d.model) meta.push("모델 " + d.model);
+    $("rMeta").textContent = meta.join(" · ");
+
+    copyText = [title, one, sum, pts.map(function (p) { return "- " + p; }).join("\n")]
+      .filter(Boolean).join("\n\n");
+    $("copyMsg").textContent = "";
+    $("copy").textContent = "요약 복사";
+    result.hidden = false;
+    $("rTitle").focus();
+  }
+
+  $("copy").addEventListener("click", function () {
+    var msg = $("copyMsg"), btn = $("copy");
+    var p = navigator.clipboard && navigator.clipboard.writeText
+      ? navigator.clipboard.writeText(copyText) : Promise.reject(new Error("no clipboard"));
+    p.then(function () {
+      btn.textContent = "복사됨";
+      msg.textContent = "요약을 클립보드에 복사했어요.";
+      clearTimeout(copyTimer);
+      copyTimer = setTimeout(function () { btn.textContent = "요약 복사"; }, 2000);
+    }, function () {
+      msg.textContent = "복사하지 못했어요. 요약 글을 직접 선택해서 복사해 주세요.";
+    });
+  });
+
+  $("again").addEventListener("click", function () {
+    result.hidden = true;
+    clearError();
+    pick.focus();
+  });
+
+  pick.addEventListener("click", function () { if (!busy) input.click(); });
+  input.addEventListener("change", function () { handleFiles(input.files); });
+
+  var depth = 0; // 자식 요소 사이 이동 시 깜박임 방지
+  drop.addEventListener("dragenter", function (e) { e.preventDefault(); depth++; if (!busy) drop.classList.add("over"); });
+  drop.addEventListener("dragover", function (e) { e.preventDefault(); if (e.dataTransfer) e.dataTransfer.dropEffect = busy ? "none" : "copy"; });
+  drop.addEventListener("dragleave", function () { depth = Math.max(0, depth - 1); if (!depth) drop.classList.remove("over"); });
+  drop.addEventListener("drop", function (e) {
+    e.preventDefault(); depth = 0; drop.classList.remove("over");
+    handleFiles(e.dataTransfer && e.dataTransfer.files);
+  });
+})();
+</script>
+</body>
+</html>
