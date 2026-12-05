@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>냉장고 셰프 · 냉장고 사진으로 레시피 찾기</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🥬</text></svg>">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="container">
+      <a class="logo" href="/"><span class="logo-mark" aria-hidden="true">🥬</span>냉장고 셰프</a>
+      <nav class="profile-bar" aria-label="프로필">
+        <label class="visually-hidden" for="profile">프로필 선택</label>
+        <select id="profile"><option value="">프로필 선택 안 함</option></select>
+        <button id="editProfile" class="ghost" disabled>수정</button>
+        <button id="deleteProfile" class="ghost" disabled>삭제</button>
+        <button id="newProfile" class="ghost">+ 새 프로필</button>
+        <button id="showSaved" class="primary" disabled>📒 내 레시피</button>
+      </nav>
+    </div>
+  </header>
+
+  <section class="hero">
+    <div class="container">
+      <div>
+        <span class="eyebrow">AI 냉장고 파먹기</span>
+        <h1>냉장고 속 재료로<br><em>오늘 뭐 먹지?</em></h1>
+        <p class="lead">냉장고 사진 한 장이면 충분해요. 남은 재료를 찾아 드리고, 바로 만들 수 있는 레시피를 추천해 드려요.</p>
+        <ol class="how">
+          <li><b>1</b>사진 올리기</li>
+          <li><b>2</b>재료 확인</li>
+          <li><b>3</b>레시피 추천</li>
+        </ol>
+        <p id="profileInfo" class="profile-info"></p>
+      </div>
+      <div class="hero-art" aria-hidden="true">
+        <span>🥕</span><span>🥚</span><span>🧀</span><br><span>🍅</span><span>🥬</span><span>🥛</span>
+      </div>
+    </div>
+  </section>
+
+  <main id="mainView">
+    <div class="container">
+      <section class="panel">
+        <div class="panel-head">
+          <span class="step-tag">STEP 1</span>
+          <h2>냉장고 사진 올리기</h2>
+          <p>냉장고 문을 열고 안쪽이 잘 보이게 찍어 주세요.</p>
+        </div>
+        <div class="upload-grid">
+          <label class="dropzone" id="dropzone">
+            <span class="icon" aria-hidden="true">📷</span>
+            <strong>사진을 선택하거나 여기에 끌어다 놓으세요</strong>
+            <small>JPG, PNG, WebP · 휴대폰에서는 바로 촬영할 수 있어요</small>
+            <input id="photo" class="visually-hidden" type="file" accept="image/*" capture="environment">
+          </label>
+          <div class="preview-box">
+            <img id="preview" alt="선택한 사진 미리보기" hidden>
+            <span id="previewEmpty">미리보기가 여기에 나와요</span>
+          </div>
+        </div>
+        <div class="actions">
+          <button id="analyze" class="primary big" disabled>🔍 재료 분석</button>
+        </div>
+      </section>
+
+      <section class="panel" id="result" hidden>
+        <div class="panel-head">
+          <span class="step-tag">STEP 2</span>
+          <h2>찾은 재료 확인</h2>
+          <p>AI가 틀릴 수 있어요. 이름과 수량을 고치거나 빠진 재료를 추가해 주세요.</p>
+        </div>
+        <ul id="ingredients"></ul>
+        <div class="actions">
+          <button id="add">+ 재료 추가</button>
+        </div>
+        <div class="options">
+          <label>조리 시간
+            <select id="maxMinutes">
+              <option value="">상관없음</option>
+              <option value="15">15분 이내</option>
+              <option value="30">30분 이내</option>
+            </select>
+          </label>
+          <label>인원
+            <select id="servings">
+              <option value="1">1인분</option>
+              <option value="2" selected>2인분</option>
+              <option value="3">3인분</option>
+              <option value="4">4인분</option>
+            </select>
+          </label>
+        </div>
+        <div class="actions">
+          <button id="next" class="accent big">🍳 레시피 추천받기</button>
+        </div>
+      </section>
+
+      <section class="panel" id="recipeSection" hidden>
+        <div class="panel-head">
+          <span class="step-tag">STEP 3</span>
+          <h2>추천 레시피</h2>
+          <p>카드를 누르면 재료와 조리 순서를 볼 수 있어요. 마음에 들면 저장해 두세요.</p>
+        </div>
+        <div id="recipes" class="recipe-grid"></div>
+        <div class="actions">
+          <button id="again">🔄 다른 레시피 추천</button>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <section id="savedView" hidden>
+    <div class="container">
+      <section class="panel">
+        <div class="panel-head">
+          <span class="step-tag">MY RECIPES</span>
+          <h2 id="savedTitle">내 레시피</h2>
+        </div>
+        <div id="savedList" class="recipe-grid"></div>
+        <div class="actions"><button id="backToMain">← 레시피 찾으러 가기</button></div>
+      </section>
+    </div>
+  </section>
+
+  <dialog id="profileDialog" aria-labelledby="profileFormTitle">
+    <form id="profileForm">
+      <h2 id="profileFormTitle">새 프로필</h2>
+      <label>이름 <input id="profileName" required maxlength="20" placeholder="예: 엄마"></label>
+      <label>알레르기 <input id="profileAllergies" placeholder="쉼표로 구분 (예: 달걀, 땅콩)"></label>
+      <label>못 먹는 재료 <input id="profileDislikes" placeholder="쉼표로 구분 (예: 오이)"></label>
+      <div class="actions">
+        <button type="button" id="cancelProfile">취소</button>
+        <button type="submit" class="primary">저장</button>
+      </div>
+    </form>
+  </dialog>
+
+  <p id="status" role="status" aria-live="polite"></p>
+
+  <footer class="site-footer">
+    <div class="container">
+      <span>🥬 냉장고 셰프 · Study-04</span>
+      <span>AI 모델: NVIDIA Nemotron (OpenRouter 무료) · 알레르기 정보는 꼭 다시 확인하세요</span>
+    </div>
+  </footer>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
