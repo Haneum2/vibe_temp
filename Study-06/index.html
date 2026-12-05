@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>쇼핑 리스트</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 420px; margin: 40px auto; padding: 0 16px; }
+  form { display: flex; gap: 8px; }
+  input[type=text] { flex: 1; padding: 8px; font-size: 1rem; }
+  button { padding: 8px 12px; font-size: 1rem; cursor: pointer; }
+  ul { list-style: none; padding: 0; }
+  li { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid #ddd; }
+  li label { flex: 1; }
+  li.done label { text-decoration: line-through; color: #888; }
+</style>
+</head>
+<body>
+<h1>쇼핑 리스트</h1>
+<form id="form">
+  <input id="input" type="text" placeholder="아이템 입력" aria-label="아이템" required>
+  <button>추가</button>
+</form>
+<ul id="list"></ul>
+<script>
+  const KEY = 'shopping-list';
+  let items = JSON.parse(localStorage.getItem(KEY) || '[]');
+  const list = document.getElementById('list');
+  const input = document.getElementById('input');
+
+  function render() {
+    localStorage.setItem(KEY, JSON.stringify(items));
+    list.replaceChildren(...items.map((item, i) => {
+      const li = document.createElement('li');
+      li.className = item.done ? 'done' : '';
+      const box = document.createElement('input');
+      box.type = 'checkbox';
+      box.id = 'item' + i;
+      box.checked = item.done;
+      box.onchange = () => { item.done = box.checked; render(); };
+      const label = document.createElement('label');
+      label.htmlFor = box.id;
+      label.textContent = item.text; // textContent: 입력을 HTML로 해석하지 않음
+      const del = document.createElement('button');
+      del.textContent = '삭제';
+      del.onclick = () => { items.splice(i, 1); render(); };
+      li.append(box, label, del);
+      return li;
+    }));
+  }
+
+  document.getElementById('form').onsubmit = e => {
+    e.preventDefault();
+    const text = input.value.trim();
+    if (text) items.push({ text, done: false });
+    input.value = '';
+    render();
+  };
+
+  render();
+</script>
+</body>
+</html>
