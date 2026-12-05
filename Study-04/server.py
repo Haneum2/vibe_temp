@@ -1,10 +1,13 @@
 """냉장고 식재료 인식 서버. 실행: python server.py → http://localhost:8000"""
 import base64
 import binascii
+import http.client
 import json
+import math
 import os
 import re
 import sqlite3
+import time
 import urllib.error
 from contextlib import closing
 import urllib.request
@@ -48,7 +51,8 @@ def load_api_key():
     return key
 
 
-API_KEY = load_api_key()
+API_KEY = None  # 서버 시작 때 읽는다(테스트는 키 없이 import할 수 있게)
+RETRY_LIMIT_SECONDS = 60  # 첫 호출이 이보다 오래 걸렸으면 재시도하지 않는다(재시도 1회 + 소켓 120초 ≤ 프런트 180초)
 
 
 def call_openrouter(model, content, **options):
@@ -59,13 +63,15 @@ def call_openrouter(model, content, **options):
     try:
         with urllib.request.urlopen(req, timeout=120) as res:
             data = json.load(res)
+        if isinstance(data, dict) and isinstance(data.get("error"), dict) and data["error"].get("code") == 429:
+            raise ApiError(429, "지금 사용량이 많아요. 잠시 뒤 다시 시도해 주세요.")
         return data["choices"][0]["message"]["content"] or ""
     except urllib.error.HTTPError as e:
         print(f"OpenRouter HTTP {e.code}: {e.read()[:300]!r}")
         if e.code == 429:
             raise ApiError(429, "지금 사용량이 많아요. 잠시 뒤 다시 시도해 주세요.")
         raise ApiError(502, "분석에 실패했어요. 다시 시도해 주세요.")
-    except (urllib.error.URLError, TimeoutError, KeyError, IndexError, TypeError, ValueError) as e:
+    except (OSError, http.client.HTTPException, KeyError, IndexError, TypeError, ValueError) as e:
         print(f"OpenRouter 호출 실패: {e!r}")
         raise ApiError(502, "분석에 실패했어요. 다시 시도해 주세요.")
 
@@ -103,16 +109,23 @@ def validate_image(image):
         raise ApiError(400, "이미지를 다시 선택해 주세요.")
     if not raw or len(raw) > MAX_IMAGE_BYTES:
         raise ApiError(400, "이미지를 다시 선택해 주세요.")
+    # 이름만 이미지인 파일을 막는다: JPEG, PNG, WebP 매직 바이트
+    if not (raw.startswith((b"\xff\xd8\xff", b"\x89PNG")) or (raw[:4] == b"RIFF" and raw[8:12] == b"WEBP")):
+        raise ApiError(400, "이미지를 다시 선택해 주세요.")
 
 
 def ask_parsed(model, content, parse, **options):
-    """모델을 불러 parse(답변)을 돌려준다. 해석에 실패하면 1회만 다시 요청한다."""
+    """모델을 불러 parse(답변)을 돌려준다. 해석에 실패하면 1회만 다시 요청한다.
+    첫 호출이 RETRY_LIMIT_SECONDS보다 오래 걸렸으면 다시 요청하지 않는다(전체 대기 시간 상한)."""
+    start = time.monotonic()
     for attempt in range(2):
         answer = call_openrouter(model, content, **options)
         try:
             return parse(answer)
         except (ValueError, AttributeError, TypeError) as e:
             print(f"응답 해석 실패({attempt + 1}회): {e}; 답변 앞부분: {answer[:200]!r}")
+        if time.monotonic() - start > RETRY_LIMIT_SECONDS:
+            break
     raise ApiError(502, "분석에 실패했어요. 다시 시도해 주세요.")
 
 
@@ -129,6 +142,7 @@ def recognize(payload):
 DIFFICULTIES = ("쉬움", "보통", "어려움")
 MAX_MISSING = 2
 BASIC_SEASONINGS = {"소금", "설탕", "간장", "식용유", "물"}  # 있다고 보는 기본 양념 (PRD F2-3)
+WORD_SEPARATORS = re.compile(r"[,，、\n]+")  # 알레르기 입력 구분자. 공백은 '땅콩 버터' 같은 이름 때문에 쓰지 않는다
 
 
 def clean_text(value, limit=30):
@@ -191,12 +205,15 @@ difficulty는 쉬움, 보통, 어려움 중 하나.""")
 
 def is_owned(name, owned):
     """가진 재료나 기본 양념인가.
-    가진 재료는 '달걀'과 '유정란 달걀'처럼 한쪽이 다른 쪽을 포함하면 같다고 본다.
-    단, 짧은 쪽이 한 글자면('파'와 '파프리카') 정확히 같아야 한다. 기본 양념도 정확히 같아야 한다('물'과 '해물').
+    레시피 재료 이름이 가진 재료를 포함하면('유정란 달걀' ⊃ '달걀') 같다고 본다. 반대 방향은 아니다
+    (가진 '고추장'이 '고추'를 덮지 않게). 가진 재료가 한 글자면('파'와 '파프리카') 정확히 같아야 한다.
+    기본 양념도 포함 비교('진간장', '식용유 약간')지만 '물'은 '해물' 때문에 정확히 같아야 한다.
     ponytail: 글자 비교라 '계란'과 '달걀' 같은 동의어는 못 잡는다. 자주 틀리면 동의어 표를 추가."""
-    if name in BASIC_SEASONINGS or name in owned:
+    if name in owned or name == "물":
         return True
-    return any(min(len(o), len(name)) >= 2 and (o in name or name in o) for o in owned)
+    if any(s in name for s in BASIC_SEASONINGS - {"물"}):
+        return True
+    return any(len(o) >= 2 and o in name for o in owned)
 
 
 def clean_recipe(r, owned=None):
@@ -209,7 +226,8 @@ def clean_recipe(r, owned=None):
     minutes = r.get("minutes")
     items = r.get("ingredients")
     steps = r.get("steps")
-    if not title or not isinstance(minutes, (int, float)) or isinstance(minutes, bool) or minutes <= 0:
+    if not title or not isinstance(minutes, (int, float)) or isinstance(minutes, bool) \
+            or not math.isfinite(minutes) or minutes <= 0:
         return None
     if not isinstance(items, list) or not isinstance(steps, list):
         return None
@@ -236,6 +254,10 @@ def clean_recipe(r, owned=None):
 
 
 SYNONYMS = [{"달걀", "계란"}, {"우유", "밀크"}, {"대두", "콩"}]
+# 한 방향(상위 → 하위): 우유 알레르기면 치즈도 빼지만, 치즈를 못 먹는다고 우유까지 빼지는 않는다.
+# '면'은 넣지 않는다. 글자 포함 비교라 '익으면' 같은 조리 문장에 걸려 모든 레시피가 빠진다.
+ALLERGEN_FAMILY = {"우유": {"치즈", "버터", "생크림", "요거트", "요구르트"},
+                   "밀": {"밀가루", "빵", "부침가루"}, "달걀": {"마요네즈"}}
 
 
 def expand_synonyms(words):
@@ -243,6 +265,8 @@ def expand_synonyms(words):
     for group in SYNONYMS:
         if result & group:
             result |= group
+    for word in list(result):
+        result |= ALLERGEN_FAMILY.get(word, set())
     return result
 
 
@@ -254,7 +278,7 @@ def contains_banned(recipe, banned):
     return any(word in text for word in banned)
 
 
-def parse_recipes(text, owned, exclude=(), banned=()):
+def parse_recipes(text, owned, exclude=(), banned=(), max_minutes=None):
     """모델 답변 → 검사를 통과한 레시피 1~3개. 하나도 없으면 ValueError."""
     raw = extract_json(text).get("recipes")
     if not isinstance(raw, list):
@@ -264,6 +288,8 @@ def parse_recipes(text, owned, exclude=(), banned=()):
     recipes = []
     for r in raw:
         recipe = clean_recipe(r, owned)
+        if recipe and max_minutes and recipe["minutes"] > max_minutes:
+            continue
         if recipe and contains_banned(recipe, banned):
             print(f"금지 재료가 들어 있어 뺌: {recipe['title']}")
             continue
@@ -284,7 +310,7 @@ def recipes(payload):
     prompt = build_recipe_prompt(ingredients, max_minutes, servings, exclude, banned)
     owned = {i["name"] for i in ingredients}
     # 추론을 끄면 응답이 약 85초 → 19초로 줄고 결과 형식은 같다 (2026-12-06 측정)
-    return {"recipes": ask_parsed(TEXT_MODEL, prompt, lambda text: parse_recipes(text, owned, exclude, banned),
+    return {"recipes": ask_parsed(TEXT_MODEL, prompt, lambda text: parse_recipes(text, owned, exclude, banned, max_minutes),
                                   reasoning={"enabled": False})}
 
 
@@ -329,13 +355,13 @@ def profile_json(row):
             "allergies": json.loads(row["allergies"]), "dislikes": json.loads(row["dislikes"])}
 
 
-def to_id(value):
-    if isinstance(value, bool):
-        raise ApiError(404, "프로필을 찾을 수 없어요.")
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        raise ApiError(404, "프로필을 찾을 수 없어요.")
+def to_id(value, message="프로필을 찾을 수 없어요."):
+    """정수나 숫자 문자열만 id로 받는다(1.9, True, SQLite 범위 밖 숫자는 404)."""
+    if isinstance(value, str) and value.isascii() and value.isdigit():
+        value = int(value)
+    if isinstance(value, int) and not isinstance(value, bool) and 0 < value < 2 ** 63:
+        return value
+    raise ApiError(404, message)
 
 
 def get_profile(profile_id):
@@ -353,10 +379,11 @@ def clean_word_list(value):
         raise ApiError(400, "알레르기와 못 먹는 재료는 목록으로 보내 주세요.")
     words = []
     for v in value[:20]:
-        word = clean_text(v)
-        if word and word not in words:
-            words.append(word)
-    return words
+        for part in WORD_SEPARATORS.split(v) if isinstance(v, str) else ():
+            word = clean_text(part)
+            if word and word not in words:
+                words.append(word)
+    return words[:20]
 
 
 def validate_profile(payload):
@@ -384,34 +411,34 @@ def create_profile(payload):
 
 
 def update_profile(payload, profile_id):
-    get_profile(profile_id)
+    profile_id = get_profile(profile_id)["id"]
     name, allergies, dislikes = validate_profile(payload)
     try:
         with closing(db()) as conn, conn:
             conn.execute("UPDATE profiles SET name = ?, allergies = ?, dislikes = ? WHERE id = ?",
-                         (name, allergies, dislikes, int(profile_id)))
+                         (name, allergies, dislikes, profile_id))
     except sqlite3.IntegrityError:
         raise ApiError(409, "이미 있는 이름이에요.")
     return get_profile(profile_id)
 
 
 def delete_profile(payload, profile_id):
-    get_profile(profile_id)
+    profile_id = get_profile(profile_id)["id"]
     with closing(db()) as conn, conn:
-        conn.execute("DELETE FROM profiles WHERE id = ?", (int(profile_id),))
+        conn.execute("DELETE FROM profiles WHERE id = ?", (profile_id,))
 
 
 def list_saved(payload, profile_id):
-    get_profile(profile_id)
+    profile_id = get_profile(profile_id)["id"]
     with closing(db()) as conn:
         rows = conn.execute("SELECT * FROM saved_recipes WHERE profile_id = ? ORDER BY created_at DESC, id DESC",
-                            (int(profile_id),)).fetchall()
+                            (profile_id,)).fetchall()
     return {"recipes": [{"id": r["id"], "title": r["title"], "recipe": json.loads(r["recipe"]),
                          "createdAt": r["created_at"]} for r in rows]}
 
 
 def save_recipe(payload, profile_id):
-    get_profile(profile_id)
+    profile_id = to_id(profile_id)
     recipe = clean_recipe(payload.get("recipe"))
     if not recipe:
         raise ApiError(400, "저장할 수 없는 레시피예요.")
@@ -421,17 +448,19 @@ def save_recipe(payload, profile_id):
     try:
         with closing(db()) as conn, conn:
             cur = conn.execute("INSERT INTO saved_recipes (profile_id, title, recipe) VALUES (?, ?, ?)",
-                               (int(profile_id), recipe["title"], data))
-    except sqlite3.IntegrityError:
-        raise ApiError(409, "이미 저장된 레시피예요.")
+                               (profile_id, recipe["title"], data))
+    except sqlite3.IntegrityError as e:  # 없는 프로필은 FOREIGN KEY 오류로 온다(따로 조회하지 않는다)
+        if "UNIQUE" in str(e):
+            raise ApiError(409, "이미 저장된 레시피예요.")
+        raise ApiError(404, "프로필을 찾을 수 없어요.")
     return {"id": cur.lastrowid, "title": recipe["title"], "recipe": recipe}
 
 
 def delete_saved(payload, profile_id, recipe_id):
-    get_profile(profile_id)
+    profile_id = get_profile(profile_id)["id"]
     with closing(db()) as conn, conn:
         cur = conn.execute("DELETE FROM saved_recipes WHERE id = ? AND profile_id = ?",
-                           (to_id(recipe_id), int(profile_id)))
+                           (to_id(recipe_id, "레시피를 찾을 수 없어요."), profile_id))
     if cur.rowcount == 0:
         raise ApiError(404, "레시피를 찾을 수 없어요.")
 
@@ -481,7 +510,16 @@ class Handler(SimpleHTTPRequestHandler):
         self.handle_api("DELETE")
 
     def read_payload(self):
-        length = int(self.headers.get("Content-Length") or 0)
+        # 다른 사이트의 폼·text/plain 단순 요청(CSRF)을 막는다. 브라우저는 교차 출처 JSON 요청에 사전 확인을 한다.
+        if self.command in ("POST", "PUT") and \
+                self.headers.get("Content-Type", "").split(";")[0].strip().lower() != "application/json":
+            raise ApiError(415, "JSON으로 보내 주세요.")
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            raise ApiError(400, "요청 형식이 잘못됐어요.")
+        if length < 0:
+            raise ApiError(400, "요청 형식이 잘못됐어요.")
         if length > MAX_BODY_BYTES:
             raise ApiError(400, "요청이 너무 커요.")
         if length == 0:
@@ -496,6 +534,10 @@ class Handler(SimpleHTTPRequestHandler):
 
     def handle_api(self, method):
         try:
+            # DNS 리바인딩으로 다른 사이트가 이 서버를 같은 출처처럼 부르는 것을 막는다
+            port = self.server.server_address[1]
+            if self.headers.get("Host") not in (f"localhost:{port}", f"127.0.0.1:{port}"):
+                raise ApiError(403, "허용되지 않은 요청이에요.")
             func, status, args = find_route(method, self.path.split("?", 1)[0])
             result = func(self.read_payload(), *args)
             if status == 204:
@@ -520,6 +562,7 @@ class Handler(SimpleHTTPRequestHandler):
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8000))
+    API_KEY = load_api_key()
     init_db()
     print(f"http://localhost:{port}")
     ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()

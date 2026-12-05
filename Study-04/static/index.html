@@ -33,7 +33,7 @@
           <li><b>2</b>재료 확인</li>
           <li><b>3</b>레시피 추천</li>
         </ol>
-        <p id="profileInfo" class="profile-info"></p>
+        <div id="profileInfo" class="profile-info" hidden></div>
       </div>
       <div class="hero-art" aria-hidden="true">
         <span>🥕</span><span>🥚</span><span>🧀</span><br><span>🍅</span><span>🥬</span><span>🥛</span>
@@ -53,8 +53,8 @@
           <label class="dropzone" id="dropzone">
             <span class="icon" aria-hidden="true">📷</span>
             <strong>사진을 선택하거나 여기에 끌어다 놓으세요</strong>
-            <small>JPG, PNG, WebP · 휴대폰에서는 바로 촬영할 수 있어요</small>
-            <input id="photo" class="visually-hidden" type="file" accept="image/*" capture="environment">
+            <small>JPG, PNG, WebP · 휴대폰에서는 촬영하거나 앨범에서 고를 수 있어요</small>
+            <input id="photo" class="visually-hidden" type="file" accept="image/*">
           </label>
           <div class="preview-box">
             <img id="preview" alt="선택한 사진 미리보기" hidden>
@@ -63,6 +63,7 @@
         </div>
         <div class="actions">
           <button id="analyze" class="primary big" disabled>🔍 재료 분석</button>
+          <button id="manual" class="ghost">✏️ 사진 없이 직접 입력</button>
         </div>
       </section>
 
@@ -104,6 +105,11 @@
           <h2>추천 레시피</h2>
           <p>카드를 누르면 재료와 조리 순서를 볼 수 있어요. 마음에 들면 저장해 두세요.</p>
         </div>
+        <div id="recipeProgress" class="progress" hidden>
+          <span class="spinner" aria-hidden="true"></span>
+          <p><strong>레시피를 만들고 있어요.</strong> 보통 30초~1분 걸려요. <span id="recipeElapsed" aria-hidden="true"></span></p>
+          <button id="cancelRecipe">취소</button>
+        </div>
         <div id="recipes" class="recipe-grid"></div>
         <div class="actions">
           <button id="again">🔄 다른 레시피 추천</button>
@@ -129,16 +135,23 @@
     <form id="profileForm">
       <h2 id="profileFormTitle">새 프로필</h2>
       <label>이름 <input id="profileName" required maxlength="20" placeholder="예: 엄마"></label>
-      <label>알레르기 <input id="profileAllergies" placeholder="쉼표로 구분 (예: 달걀, 땅콩)"></label>
-      <label>못 먹는 재료 <input id="profileDislikes" placeholder="쉼표로 구분 (예: 오이)"></label>
+      <label>알레르기 <input id="profileAllergies" placeholder="예: 달걀, 땅콩" aria-describedby="wordHelp allergyChips"></label>
+      <div id="allergyChips" class="chips" aria-live="polite"></div>
+      <label>못 먹는 재료 <input id="profileDislikes" placeholder="예: 오이, 고수" aria-describedby="wordHelp dislikeChips"></label>
+      <div id="dislikeChips" class="chips" aria-live="polite"></div>
+      <p id="wordHelp" class="help">재료마다 쉼표(,)로 나눠 주세요. 띄어쓰기만 하면 한 재료로 저장돼요. 각각 20개, 재료 하나는 30자까지.</p>
+      <p id="profileError" class="form-error" role="alert"></p>
       <div class="actions">
         <button type="button" id="cancelProfile">취소</button>
-        <button type="submit" class="primary">저장</button>
+        <button type="submit" id="saveProfile" class="primary">저장</button>
       </div>
     </form>
   </dialog>
 
-  <p id="status" role="status" aria-live="polite"></p>
+  <div id="toast" hidden>
+    <p id="status" role="status" aria-live="polite"></p>
+    <button id="closeStatus" aria-label="알림 닫기" hidden>✕</button>
+  </div>
 
   <footer class="site-footer">
     <div class="container">

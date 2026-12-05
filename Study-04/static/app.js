@@ -2,17 +2,21 @@ const MAX_SIDE = 1024;
 const $ = (id) => document.getElementById(id);
 
 let imageData = null; // 줄인 사진의 data URL
+let photoReq = 0; // 사진 선택·분석 순번. 늦게 끝난 이전 작업의 결과는 버린다
 
 let statusTimer = null;
 
-// 화면 아래 알림. loading이면 사라지지 않고, 나머지는 몇 초 뒤 사라진다.
+// 화면 아래 알림. 안내는 5초 뒤 사라지고, 오류와 loading은 닫거나 다음 알림이 올 때까지 남는다.
 function setStatus(text, isError = false, loading = false) {
   clearTimeout(statusTimer);
   $("status").textContent = text;
-  $("status").classList.toggle("error", isError);
+  $("toast").hidden = !text;
+  $("toast").classList.toggle("error", isError);
   $("status").classList.toggle("loading", loading);
-  if (text && !loading) statusTimer = setTimeout(() => setStatus(""), isError ? 8000 : 5000);
+  $("closeStatus").hidden = !isError;
+  if (text && !loading && !isError) statusTimer = setTimeout(() => setStatus(""), 5000);
 }
+$("closeStatus").onclick = () => setStatus("");
 
 // 긴 변을 MAX_SIDE 이하로 줄이고 JPEG data URL로 바꾼다.
 async function shrinkImage(file) {
@@ -53,32 +57,33 @@ export function getIngredients() {
 
 $("photo").onchange = async () => {
   const file = $("photo").files[0];
+  const req = ++photoReq;
   imageData = null;
   $("analyze").disabled = true;
   if (!file) return;
   try {
-    imageData = await shrinkImage(file);
+    const data = await shrinkImage(file);
+    if (req !== photoReq) return;
+    imageData = data;
     $("preview").src = imageData;
     $("preview").hidden = false;
     $("previewEmpty").hidden = true;
     $("analyze").disabled = false;
     setStatus("");
   } catch {
-    setStatus("이미지를 읽을 수 없어요. 다른 사진을 선택해 주세요.", true);
+    if (req === photoReq) setStatus("이미지를 읽을 수 없어요. 다른 사진을 선택해 주세요.", true);
   }
 };
 
 $("analyze").onclick = async () => {
+  if (!$("result").hidden && getIngredients().length
+    && !confirm("다시 분석하면 지금 목록이 새 결과로 바뀌어요. 고친 내용은 사라져요. 계속할까요?")) return;
+  const req = ++photoReq;
   $("analyze").disabled = true;
   setStatus("재료를 분석하고 있어요...", false, true);
   try {
-    const res = await fetch("/api/recognize", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ image: imageData }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || "분석에 실패했어요. 다시 시도해 주세요.");
+    const data = await api("POST", "/api/recognize", { image: imageData });
+    if (req !== photoReq) return;
 
     $("ingredients").replaceChildren();
     data.ingredients.forEach((item) => addRow(item.name, item.quantity));
@@ -90,13 +95,20 @@ $("analyze").onclick = async () => {
       addRow().focus();
     }
   } catch (e) {
-    setStatus(e.message === "Failed to fetch" ? "서버에 연결할 수 없어요." : e.message, true);
+    if (req === photoReq) setStatus(`${e.message} 사진 없이 재료를 직접 입력할 수도 있어요.`, true);
   } finally {
-    $("analyze").disabled = false;
+    if (req === photoReq) $("analyze").disabled = !imageData;
   }
 };
 
 $("add").onclick = () => addRow().focus();
+
+// 사진 인식이 안 되거나(사용량 초과 등) 사진이 없어도 재료를 직접 적어 추천받을 수 있다
+$("manual").onclick = () => {
+  $("result").hidden = false;
+  const empty = [...$("ingredients").querySelectorAll(".name")].find((input) => !input.value.trim());
+  (empty || addRow()).focus();
+};
 
 // 사진을 끌어다 놓으면 파일 선택과 똑같이 처리한다
 const dropzone = $("dropzone");
@@ -120,6 +132,7 @@ dropzone.addEventListener("drop", (e) => {
 
 let shownTitles = []; // 같은 재료로 이미 보여 준 요리 (다시 추천 때 제외)
 let lastIngredientsKey = "";
+let recipeReq = 0; // 레시피 요청 순번. 프로필이 바뀌면 올려서 늦게 온 이전 결과를 버린다
 
 function el(tag, text, className) {
   const node = document.createElement(tag);
@@ -137,21 +150,32 @@ function listSection(title, items, className) {
   return wrap;
 }
 
-// 서버 API 호출. 실패하면 서버가 보낸 한국어 메시지로 Error를 던진다.
-async function api(method, path, body) {
+// 서버가 모델 재시도까지 포함해 최대 약 180초 안에 답하므로 그보다 오래 기다리지 않는다
+const API_TIMEOUT_MS = 180000;
+
+// 서버 API 호출. 실패하면 서버가 보낸 한국어 메시지로 Error를 던진다(e.status에 HTTP 상태, 연결 실패면 0).
+// signal을 주면 그걸로 요청을 취소할 수 있다(e.name === "AbortError").
+async function api(method, path, body, signal) {
   let res;
+  const timeout = AbortSignal.timeout(API_TIMEOUT_MS);
   try {
     res = await fetch(path, {
       method,
       headers: body ? { "Content-Type": "application/json" } : {},
       body: body ? JSON.stringify(body) : undefined,
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     });
-  } catch {
-    throw new Error("서버에 연결할 수 없어요.");
+  } catch (e) {
+    if (signal?.aborted) throw Object.assign(new Error("요청을 취소했어요."), { name: "AbortError", status: 0 });
+    const message = e.name === "TimeoutError"
+      ? "응답이 너무 오래 걸려요. 잠시 뒤 다시 시도해 주세요." : "서버에 연결할 수 없어요. 인터넷 연결을 확인하고 다시 시도해 주세요.";
+    throw Object.assign(new Error(message), { status: 0 });
   }
   if (res.status === 204) return null;
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || "요청에 실패했어요. 다시 시도해 주세요.");
+  if (!res.ok) {
+    throw Object.assign(new Error(data.error || "요청에 실패했어요. 다시 시도해 주세요."), { status: res.status });
+  }
   return data;
 }
 
@@ -194,16 +218,30 @@ function saveButton(recipe) {
       setStatus(`"${recipe.title}"을(를) ${currentProfile().name}님의 레시피에 저장했어요.`);
     } catch (e) {
       setStatus(e.message, true);
-      button.disabled = e.message.includes("이미 저장"); // 중복이면 계속 막아 둔다
+      button.disabled = e.status === 409; // 이미 저장된 레시피면 계속 막아 둔다
     }
   };
   return button;
 }
 
+let recipeAbort = null; // 진행 중인 레시피 요청의 AbortController
+
+function stopRecipeProgress() {
+  recipeAbort?.abort();
+  recipeAbort = null;
+  $("recipeProgress").hidden = true;
+  $("next").disabled = $("again").disabled = false;
+  if (!$("recipes").children.length) $("recipeSection").hidden = true;
+}
+
 async function requestRecipes() {
   const ingredients = getIngredients();
   if (!ingredients.length) {
-    setStatus("재료를 하나 이상 입력해 주세요.", true);
+    setStatus("재료를 하나 이상 입력해 주세요. \"+ 재료 추가\"를 눌러 적을 수 있어요.", true);
+    return;
+  }
+  if (ingredients.length > 50) {
+    setStatus(`재료는 50개까지 넣을 수 있어요. 지금 ${ingredients.length}개라 덜 중요한 재료를 지워 주세요.`, true);
     return;
   }
   const key = JSON.stringify(ingredients);
@@ -211,8 +249,18 @@ async function requestRecipes() {
     shownTitles = [];
     lastIngredientsKey = key;
   }
+  const req = ++recipeReq;
+  const controller = recipeAbort = new AbortController();
   $("next").disabled = $("again").disabled = true;
-  setStatus("레시피를 만들고 있어요... 30초 넘게 걸릴 수 있어요.", false, true);
+  setStatus("");
+  const started = Date.now();
+  const tick = () => { $("recipeElapsed").textContent = `(${Math.round((Date.now() - started) / 1000)}초 지남)`; };
+  tick();
+  const timer = setInterval(tick, 1000);
+  $("recipeProgress").hidden = false;
+  $("recipeSection").hidden = false;
+  $("recipeSection").scrollIntoView({ behavior: "smooth" });
+  $("cancelRecipe").focus({ preventScroll: true });
   try {
     const data = await api("POST", "/api/recipes", {
       ingredients,
@@ -220,18 +268,25 @@ async function requestRecipes() {
       servings: Number($("servings").value),
       exclude: shownTitles,
       profileId: currentProfile()?.id ?? null,
-    });
+    }, controller.signal);
+    if (req !== recipeReq) return;
     shownTitles.push(...data.recipes.map((r) => r.title));
     $("recipes").replaceChildren(...data.recipes.map((r) => renderRecipe(r, saveButton(r))));
-    $("recipeSection").hidden = false;
     setStatus(`레시피 ${data.recipes.length}개를 찾았어요. 카드를 누르면 자세히 볼 수 있어요.`);
     $("recipeSection").scrollIntoView({ behavior: "smooth" });
+    $("recipes").querySelector("summary")?.focus({ preventScroll: true }); // 취소 버튼이 사라져도 포커스가 길을 잃지 않게
   } catch (e) {
-    setStatus(e.message, true);
+    if (req === recipeReq) setStatus(e.name === "AbortError" ? "레시피 추천을 취소했어요." : e.message, e.name !== "AbortError");
   } finally {
-    $("next").disabled = $("again").disabled = false;
+    clearInterval(timer);
+    if (req === recipeReq) stopRecipeProgress();
   }
 }
+
+$("cancelRecipe").onclick = () => {
+  stopRecipeProgress();
+  $("next").focus();
+};
 
 $("next").onclick = requestRecipes;
 $("again").onclick = requestRecipes;
@@ -246,7 +301,7 @@ function currentProfile() {
   return profiles.find((p) => String(p.id) === $("profile").value) || null;
 }
 
-const splitWords = (text) => text.split(",").map((w) => w.trim()).filter(Boolean);
+const splitWords = (text) => text.split(/[,，、\n]+/).map((w) => w.trim()).filter(Boolean);
 
 function rememberProfile(id) {
   try {
@@ -260,31 +315,47 @@ function savedProfileId() {
 }
 
 function renderProfiles(selectId) {
-  $("profile").replaceChildren(new Option("선택 안 함", ""),
+  $("profile").replaceChildren(new Option("프로필 선택 안 함", ""),
     ...profiles.map((p) => new Option(p.name, p.id)));
   $("profile").value = profiles.some((p) => String(p.id) === String(selectId)) ? String(selectId) : "";
-  onProfileChange();
+  return onProfileChange();
 }
 
+const CLEARED_MSG = "프로필이 바뀌어 이전 추천을 지웠어요. 다시 추천받아 주세요.";
+
+// 단어 목록을 칩으로 보여 준다(입력이 어떻게 나뉘어 저장되는지 확인용)
+function renderChips(container, words) {
+  container.replaceChildren(...words.map((w) => el("span", w, "chip")));
+}
+
+// 추천 결과를 지웠으면 true를 돌려준다
 function onProfileChange() {
   const p = currentProfile();
   rememberProfile(p?.id);
   ["editProfile", "deleteProfile", "showSaved"].forEach((id) => { $(id).disabled = !p; });
   const banned = p ? [...p.allergies, ...p.dislikes] : [];
-  $("profileInfo").textContent = banned.length ? `레시피 추천에서 빼는 재료: ${banned.join(", ")}` : "";
-  // 프로필이 바뀌면 이전 추천은 새 조건(알레르기)에 맞지 않을 수 있으니 지운다
+  renderChips($("profileInfo"), banned);
+  if (banned.length) $("profileInfo").prepend(el("span", "추천에서 빼는 재료"));
+  $("profileInfo").hidden = !banned.length;
+  // 프로필이 바뀌면 이전 추천은 새 조건(알레르기)에 맞지 않을 수 있으니 지운다.
+  // 진행 중이던 추천 요청도 취소하고 결과를 버린다(늦게 와서 새 프로필 화면에 그려지지 않게)
+  const cleared = !$("recipeSection").hidden;
+  recipeReq++;
   shownTitles = [];
   $("recipes").replaceChildren();
-  $("recipeSection").hidden = true;
+  stopRecipeProgress();
   showMain();
+  if (cleared) setStatus(CLEARED_MSG);
+  return cleared;
 }
 
 async function loadProfiles(selectId = savedProfileId()) {
   try {
     profiles = (await api("GET", "/api/profiles")).profiles;
-    renderProfiles(selectId);
+    return renderProfiles(selectId);
   } catch (e) {
     setStatus(e.message, true);
+    return false;
   }
 }
 
@@ -294,6 +365,9 @@ function openProfileForm(profile) {
   $("profileName").value = profile?.name ?? "";
   $("profileAllergies").value = profile?.allergies.join(", ") ?? "";
   $("profileDislikes").value = profile?.dislikes.join(", ") ?? "";
+  $("profileError").textContent = "";
+  $("saveProfile").disabled = false;
+  updateChips();
   $("profileDialog").showModal();
   $("profileName").focus();
 }
@@ -303,6 +377,20 @@ $("editProfile").onclick = () => openProfileForm(currentProfile());
 $("cancelProfile").onclick = () => $("profileDialog").close();
 $("profile").onchange = onProfileChange;
 
+function updateChips() {
+  renderChips($("allergyChips"), splitWords($("profileAllergies").value));
+  renderChips($("dislikeChips"), splitWords($("profileDislikes").value));
+}
+$("profileAllergies").oninput = updateChips;
+$("profileDislikes").oninput = updateChips;
+
+// 서버는 넘치는 단어를 말없이 잘라 내므로 저장 전에 알려 준다
+function wordListError(label, words) {
+  if (words.length > 20) return `${label}는 20개까지 입력할 수 있어요. 지금 ${words.length}개예요.`;
+  const long = words.find((w) => w.length > 30);
+  return long ? `${label}의 "${long.slice(0, 10)}…"이(가) 너무 길어요. 재료 하나는 30자까지예요. 쉼표로 나눴는지 확인해 주세요.` : "";
+}
+
 $("profileForm").onsubmit = async (event) => {
   event.preventDefault();
   const body = {
@@ -310,15 +398,22 @@ $("profileForm").onsubmit = async (event) => {
     allergies: splitWords($("profileAllergies").value),
     dislikes: splitWords($("profileDislikes").value),
   };
+  const error = (!body.name && "이름을 입력해 주세요.")
+    || wordListError("알레르기", body.allergies) || wordListError("못 먹는 재료", body.dislikes);
+  $("profileError").textContent = error;
+  if (error) return;
+  $("saveProfile").disabled = true; // 두 번 눌러 같은 프로필이 두 번 만들어지지 않게
   try {
     const saved = editingId
       ? await api("PUT", `/api/profiles/${editingId}`, body)
       : await api("POST", "/api/profiles", body);
     $("profileDialog").close();
-    await loadProfiles(saved.id);
-    setStatus(`${saved.name} 프로필을 저장했어요.`);
+    const cleared = await loadProfiles(saved.id);
+    setStatus(`${saved.name} 프로필을 저장했어요.${cleared ? ` ${CLEARED_MSG}` : ""}`);
   } catch (e) {
-    setStatus(e.message, true);
+    $("profileError").textContent = e.message; // 모달 위에서는 아래 알림이 가려지므로 창 안에 보여 준다
+  } finally {
+    $("saveProfile").disabled = false;
   }
 };
 
@@ -327,8 +422,8 @@ $("deleteProfile").onclick = async () => {
   if (!p || !confirm(`${p.name} 프로필을 지울까요? 저장한 레시피도 모두 지워져요.`)) return;
   try {
     await api("DELETE", `/api/profiles/${p.id}`);
-    await loadProfiles(null);
-    setStatus(`${p.name} 프로필을 지웠어요.`);
+    const cleared = await loadProfiles(null);
+    setStatus(`${p.name} 프로필을 지웠어요.${cleared ? ` ${CLEARED_MSG}` : ""}`);
   } catch (e) {
     setStatus(e.message, true);
   }
@@ -339,13 +434,20 @@ function showMain() {
   $("mainView").hidden = false;
 }
 
+const EMPTY_SAVED = "아직 저장한 레시피가 없어요. 추천받은 레시피에서 \"이 레시피 저장\"을 눌러 보세요.";
+const savedTitle = (profile, count) => `${profile.name}님의 레시피 (${count}개)`;
+
 function deleteSavedButton(profile, item) {
   const button = el("button", "삭제");
   button.onclick = async () => {
     if (!confirm(`"${item.title}" 레시피를 지울까요?`)) return;
     try {
       await api("DELETE", `/api/profiles/${profile.id}/recipes/${item.id}`);
-      await showSaved();
+      // 목록을 다시 받지 않고 이 카드만 뺀다(스크롤 위치도 그대로)
+      button.closest(".recipe").remove();
+      const left = $("savedList").children.length;
+      $("savedTitle").textContent = savedTitle(profile, left);
+      if (!left) $("savedList").append(el("p", EMPTY_SAVED, "empty"));
       setStatus(`"${item.title}" 레시피를 지웠어요.`);
     } catch (e) {
       setStatus(e.message, true);
@@ -359,14 +461,16 @@ async function showSaved() {
   if (!p) return;
   try {
     const { recipes } = await api("GET", `/api/profiles/${p.id}/recipes`);
-    $("savedTitle").textContent = `${p.name}님의 레시피 (${recipes.length}개)`;
+    $("savedTitle").textContent = savedTitle(p, recipes.length);
     $("savedList").replaceChildren(...(recipes.length
       ? recipes.map((item) => {
         const card = renderRecipe(item.recipe, deleteSavedButton(p, item));
-        card.querySelector("summary .meta").textContent += ` · 저장 ${item.createdAt.slice(0, 10)}`;
+        // createdAt은 UTC("YYYY-MM-DD HH:MM:SS")라 내 시간대 날짜로 바꾼다
+        const savedAt = new Date(`${item.createdAt.replace(" ", "T")}Z`).toLocaleDateString("sv-SE");
+        card.querySelector("summary .meta").textContent += ` · 저장 ${savedAt}`;
         return card;
       })
-      : [el("p", "아직 저장한 레시피가 없어요. 추천받은 레시피에서 \"이 레시피 저장\"을 눌러 보세요.", "empty")]));
+      : [el("p", EMPTY_SAVED, "empty")]));
     $("mainView").hidden = true;
     $("savedView").hidden = false;
     $("savedView").scrollIntoView({ behavior: "smooth" });
