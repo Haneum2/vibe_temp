@@ -9,5 +9,6 @@
 | [Study-03](Study-03) | 4지선다 상식 퀴즈 (정적 웹 앱) |
 | [Study-04](Study-04) | 냉장고 사진 식재료 인식 + 레시피 추천 (OpenRouter) |
 | [Study-05](Study-05) | AI 공감 다이어리 + PDF 요약 (OpenRouter 무료 모델, 서브에이전트) |
+| [Study-06](Study-06) | 쇼핑 리스트 웹 앱 (추가·삭제·체크, Playwright MCP 테스트) |
 
 각 폴더는 원래 별도 저장소였고, 커밋 기록을 그대로 가져왔다.
